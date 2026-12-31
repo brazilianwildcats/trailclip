@@ -1,6 +1,8 @@
 // Stage 2: MegaDetector v6 (animal / person / vehicle), run in the browser
 // with ONNX Runtime Web. WebGPU when the browser has it, WebAssembly otherwise.
 
+import { Explained } from "./i18n.js";
+
 const ORT_URL = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/ort.webgpu.bundle.min.mjs";
 const MODEL_URL = new URL("../model/MDV6-yolov10-c.onnx", import.meta.url).href;
 const CATEGORIES = ["animal", "person", "vehicle"];
@@ -13,7 +15,7 @@ export async function loadDetector() {
   const ort = await import(ORT_URL);
   ort.env.logLevel = "error";
   const response = await fetch(MODEL_URL);
-  if (!response.ok) throw new Error(`Model download failed (${response.status})`);
+  if (!response.ok) throw new Explained("modelDownload", { status: response.status });
   const model = new Uint8Array(await response.arrayBuffer());
 
   // ?backend=wasm forces the fallback, for comparing the two.

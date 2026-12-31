@@ -4,6 +4,7 @@
 // Gives the same interface as a Mediabunny-backed video (see openVideo).
 
 import { AudioSample, VideoSample } from "../vendor/mediabunny.min.mjs";
+import { Explained, msg } from "./i18n.js";
 
 const WINDOW = 4 << 20; // bytes read from disk at a time
 // Standard JPEG Huffman tables (ITU T.81 K.3). Many MJPEG cameras leave them
@@ -61,7 +62,7 @@ async function readStructure(reader, size) {
     }
   }
   await walk(0, size, false);
-  if (!headers) throw new Error("this AVI file has no stream headers");
+  if (!headers) throw new Explained("noHeaders");
 
   const streams = [];
   const microSecPerFrame = [];
@@ -158,13 +159,13 @@ export async function openAvi(file) {
   const { streams, microSecPerFrame } = await readStructure(reader, file.size);
 
   const video = streams.find((s) => s.type === "vids");
-  if (!video?.format) throw new Error("no video found in this file");
+  if (!video?.format) throw new Explained("noVideo");
   const frames = video.chunks;
   const firstFrame = frames.find((f) => f.length > 0);
-  if (!firstFrame) throw new Error("the video is empty");
+  if (!firstFrame) throw new Explained("emptyVideo");
   const start = await reader.bytes(firstFrame.at, 2);
   if (start[0] !== 0xff || start[1] !== 0xd8) {
-    throw new Error(`this AVI holds ${video.handler.trim() || "unknown"} video, which a browser cannot read; only Motion-JPEG AVI is supported, convert other kinds to MP4 first`);
+    throw new Explained("aviCodec", { codec: video.handler.trim() || msg("unknown") });
   }
   const frameDuration = video.scale && video.rate ? video.scale / video.rate : (microSecPerFrame || 33333) / 1e6;
   const width = Math.abs(u32(video.format, 4) << 0);

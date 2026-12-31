@@ -2,11 +2,12 @@
 // Footage goes in tests/footage/ (not in the repo). Set TRAILCUT_URL to test a
 // deployed copy instead of the local files.
 import assert from "node:assert/strict";
-import { statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { chromium } from "playwright";
 
+import { ALL_FORMATS, BlobSource, Input } from "../vendor/mediabunny.min.mjs";
 import { serve } from "./serve.mjs";
 
 const footage = (name) => fileURLToPath(new URL(`footage/${name}`, import.meta.url));
@@ -18,7 +19,7 @@ const browser = await chromium.launch({
   headless: !process.env.HEADED,
   args: ["--enable-unsafe-webgpu", "--enable-features=Vulkan"],
 });
-const page = await browser.newPage();
+const page = await browser.newPage({ locale: "en-US" }); // the page follows the browser's language
 const problems = [];
 page.on("pageerror", (err) => problems.push(`pageerror: ${err.message}`));
 page.on("console", (msg) => { if (msg.type() === "error") problems.push(`console: ${msg.text()}`); });
@@ -26,21 +27,33 @@ page.on("console", (msg) => { if (msg.type() === "error") problems.push(`console
 async function finished(timeout = 600_000) {
   await page.waitForFunction(() => ["done", "empty", "error"].includes(document.body.dataset.state), null, { timeout });
   return page.evaluate(async () => {
-    const player = document.getElementById("player");
+    const text = (id) => document.getElementById(id).textContent;
     const state = document.body.dataset.state;
-    if (state === "done" && !(player.duration > 0)) {
-      await new Promise((resolve, reject) => { player.onloadedmetadata = resolve; player.onerror = () => reject(new Error("result does not play")); });
+    const clips = [];
+    if (state === "done") {
+      for (const button of document.getElementById("clips").children) {
+        button.click(); // shows the clip on the bar
+        clips.push(`${button.title} from ${text("start-time").match(/\d+:\d+/)} to ${text("end-time").match(/\d+:\d+/)}`);
+      }
     }
     return {
       state,
+      clips,
       summary: document.getElementById("summary").textContent,
       notice: document.getElementById("notice").hidden ? "" : document.getElementById("notice").textContent,
       detail: document.getElementById("empty-detail").textContent,
-      clips: [...document.querySelectorAll("#clips li")].map((li) => li.textContent),
-      duration: state === "done" ? player.duration : 0,
-      size: state === "done" ? [player.videoWidth, player.videoHeight] : null,
     };
   });
+}
+
+// Makes and downloads the file, and looks into it.
+async function download() {
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 600_000 }), page.click("#download")]);
+  const input = new Input({ source: new BlobSource(new Blob([readFileSync(await download.path())])), formats: ALL_FORMATS });
+  const track = await input.getPrimaryVideoTrack();
+  const file = { name: download.suggestedFilename(), duration: await track.computeDuration(), size: [track.displayWidth, track.displayHeight], download };
+  input.dispose();
+  return file;
 }
 
 async function step(name, fn) {
@@ -53,20 +66,38 @@ try {
   await page.goto(url);
   console.log("WebGPU:", await page.evaluate(async () => !!(navigator.gpu && (await navigator.gpu.requestAdapter()))));
 
-  await step("sample clip: the empty stretch is cut, the result plays and downloads", async () => {
-    await page.click("#sample");
+  await step("one clip: the empty stretch is cut, the Short is upright, can be trimmed and written on, and downloads", async () => {
+    await page.setInputFiles("#picker", footage("cam2-ringtail.webm"));
+    await page.click("#go");
     const result = await finished();
     console.log("   ", result.summary, result.clips, result.notice);
     assert.equal(result.state, "done", result.detail);
-    assert.ok(result.duration > 12 && result.duration < 24, `result is ${result.duration}s of a 38s sample`);
-    assert.equal(result.clips.length, 2);
-    assert.deepEqual(result.size, [960, 540]);
+    const file = await download();
+    assert.deepEqual(file.size, [1080, 1920]);
+    assert.match(file.name, /^short-\d{4}-\d{2}-\d{2}\.mp4$/);
+    if (process.env.SAVE_RESULT) await file.download.saveAs(process.env.SAVE_RESULT);
 
-    const [download] = await Promise.all([page.waitForEvent("download"), page.click("#download")]);
-    assert.match(download.suggestedFilename(), /^animals-\d{4}-\d{2}-\d{2}\.mp4$/);
-    assert.ok(statSync(await download.path()).size > 100_000);
-    if (process.env.SAVE_RESULT) await download.saveAs(process.env.SAVE_RESULT);
+    await page.focus("#cut-end");
+    for (let i = 0; i < 2; i++) await page.keyboard.press("PageDown"); // a second each
+    await page.fill("#text", "Ringtail");
+    assert.equal(await page.isVisible("#file-ready"), false); // the first file is out of date
+    const shorter = await download();
+    assert.ok(Math.abs(file.duration - 2 - shorter.duration) < 0.1, `${file.duration}s became ${shorter.duration}s`);
     await page.click("#again");
+  });
+
+  await step("one clip in the other shapes", async () => {
+    for (const [shape, size] of [["4:5", [1080, 1350]], ["3:4", [1080, 1440]], ["1:1", [1080, 1080]], ["original", null]]) {
+      await page.selectOption("#shape", shape); // the original stays selected for the steps below
+      await page.setInputFiles("#picker", footage("cam2-ringtail.webm"));
+      await page.click("#go");
+      const result = await finished();
+      assert.equal(result.state, "done", result.detail);
+      const file = await download();
+      if (size) assert.deepEqual(file.size, size);
+      else assert.match(file.name, /^animals-\d{4}-\d{2}-\d{2}\.mp4$/);
+      await page.click("#again");
+    }
   });
 
   await step("several cameras, mixed sizes, one without sound, one unreadable file", async () => {
@@ -81,11 +112,12 @@ try {
     assert.deepEqual(order, [...order].sort());
     assert.deepEqual([...new Set(order)], ["cam1", "cam2", "cam3"]);
     // The ringtail leaves at ~24s; the empty IR tail after it must not be kept.
-    const ringtailEnd = result.clips.filter((c) => c.includes("cam2")).map((c) => c.match(/to (\d+):(\d+)$/)).map((m) => m[1] * 60 + Number(m[2]));
+    const ringtailEnd = result.clips.filter((c) => c.includes("cam2")).map((c) => c.match(/to (\d+):(\d+)/)).map((m) => m[1] * 60 + Number(m[2]));
     assert.ok(Math.max(...ringtailEnd) <= 28, `ringtail kept until ${Math.max(...ringtailEnd)}s`);
-    assert.deepEqual(result.size, [1280, 720]); // the first clip sets the picture size
+    const file = await download();
+    assert.deepEqual(file.size, [1280, 720]); // the first clip sets the picture size
     const kept = result.summary.match(/Kept (?:(\d+)m )?(\d+)s/);
-    assert.ok(Math.abs(result.duration - (Number(kept[1] ?? 0) * 60 + Number(kept[2]))) < 1.5, `${result.duration} vs ${result.summary}`);
+    assert.ok(Math.abs(file.duration - (Number(kept[1] ?? 0) * 60 + Number(kept[2]))) < 1.5, `${file.duration} vs ${result.summary}`);
     await page.click("#again");
   });
 
@@ -97,15 +129,13 @@ try {
     assert.equal(result.state, "done", result.detail);
     assert.match(result.notice, /Skipped h264\.avi: .*Motion-JPEG/);
     assert.deepEqual([...new Set(result.clips.map((c) => c.match(/avi-(\w+)/)[1]))], ["lynx", "ringtail", "weasel"]);
-    const ringtailEnd = result.clips.filter((c) => c.includes("ringtail")).map((c) => c.match(/to (\d+):(\d+)$/)).map((m) => m[1] * 60 + Number(m[2]));
+    const ringtailEnd = result.clips.filter((c) => c.includes("ringtail")).map((c) => c.match(/to (\d+):(\d+)/)).map((m) => m[1] * 60 + Number(m[2]));
     assert.ok(Math.max(...ringtailEnd) <= 28, `ringtail kept until ${Math.max(...ringtailEnd)}s`);
-    assert.deepEqual(result.size, [1920, 1080]); // lynx sorts first
+    const file = await download();
+    assert.deepEqual(file.size, [1920, 1080]); // lynx sorts first
     const kept = result.summary.match(/Kept (?:(\d+)m )?(\d+)s/);
-    assert.ok(Math.abs(result.duration - (Number(kept[1] ?? 0) * 60 + Number(kept[2]))) < 1.5, `${result.duration} vs ${result.summary}`);
-    if (process.env.SAVE_AVI_RESULT) {
-      const [download] = await Promise.all([page.waitForEvent("download"), page.click("#download")]);
-      await download.saveAs(process.env.SAVE_AVI_RESULT);
-    }
+    assert.ok(Math.abs(file.duration - (Number(kept[1] ?? 0) * 60 + Number(kept[2]))) < 1.5, `${file.duration} vs ${result.summary}`);
+    if (process.env.SAVE_AVI_RESULT) await file.download.saveAs(process.env.SAVE_AVI_RESULT);
     await page.click("#again");
     await page.setInputFiles("#picker", footage("avi-empty.avi"));
     await page.click("#go");

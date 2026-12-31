@@ -29,14 +29,16 @@ export function scanSettings(sensitivity, keepPeople) {
   };
 }
 
+const movedLately = (box, t, gate) => gate.movedIn(box, t - RECENT) >= BOX_MOVED;
+
 // The bar a candidate box has to clear at time t.
 export function needed(box, t, settings, gate) {
-  if (gate.movedIn(box, t - RECENT) >= BOX_MOVED) return settings.moving;
-  return settings.certain;
+  return movedLately(box, t, gate) ? settings.moving : settings.certain;
 }
 
-// Returns times (seconds from the start of the video) of sampled frames that
-// show something worth keeping. With no detector this falls back to motion only.
+// Returns the sampled frames that show something worth keeping, as
+// [{ t, boxes }]: seconds from the start of the video, and the boxes that
+// qualified. With no detector this falls back to motion only, without boxes.
 export async function scanVideo(video, detector, settings, { onProgress = () => {}, isCancelled = () => false } = {}) {
   const { firstTimestamp, duration, width, height } = video;
   const size = detector
@@ -65,17 +67,19 @@ export async function scanVideo(video, detector, settings, { onProgress = () => 
     smallContext.drawImage(frame.canvas, 0, 0, SCAN_WIDTH, smallHeight);
     const moved = gate.changed(smallContext.getImageData(0, 0, SCAN_WIDTH, smallHeight).data, SCAN_WIDTH, smallHeight, t);
 
-    let hit;
+    let hit, boxes = [];
     if (!detector) {
       hit = moved >= settings.motionFraction && moved <= GLOBAL_CHANGE;
     } else if (moved >= settings.motionFraction || sinceHit <= HOLD_SAMPLES || sample % HEARTBEAT_SAMPLES === 0) {
-      const boxes = await detector.detections(frame.canvas, settings.moving);
-      hit = boxes.some((box) => settings.wanted.includes(box.category) && box.score >= needed(box, t, settings, gate));
+      boxes = (await detector.detections(frame.canvas, settings.moving))
+        .filter((box) => settings.wanted.includes(box.category) && box.score >= needed(box, t, settings, gate))
+        .map((box) => ({ ...box, moving: movedLately(box, t, gate) }));
+      hit = boxes.length > 0;
     } else {
       hit = false;
     }
 
-    if (hit) { hits.push(t); sinceHit = 0; } else sinceHit++;
+    if (hit) { hits.push({ t, boxes }); sinceHit = 0; } else sinceHit++;
     sample++;
     onProgress(Math.min(1, t / duration));
   }

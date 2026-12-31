@@ -1,46 +1,52 @@
-import { Joiner, openVideo } from "./cutter.js";
+import { Joiner, SHAPES, cropTo, openVideo, outputSize, soundGain } from "./cutter.js";
 import { loadDetector } from "./detector.js";
+import { captionLayer, closeEditor, openEditor, pauseEditor } from "./editor.js";
+import { cameraPath, trackAnimal } from "./follow.js";
+import { explain, language, msg, say, startLanguage, translate } from "./i18n.js";
 import { SAMPLE_INTERVAL, scanSettings, scanVideo } from "./scan.js";
 import { buildSegments } from "./segments.js";
+import { FIXED_STRIP, NO_STRIP, findStrip } from "./strip.js";
+import { lengthOf, roomFor } from "./trim.js";
 
 const $ = (id) => document.getElementById(id);
+startLanguage($("language"));
 
 const views = { start: $("view-start"), progress: $("view-progress"), result: $("view-result") };
 const SCAN_SHARE = 0.6; // of each file's slice of the progress bar; the rest is cutting
+const SHORT_LIMIT = 180; // seconds; the longest YouTube takes as a Short
 let chosen = [];
 let run = null; // { cancelled } while footage is being processed
 let detectorReady = null; // loaded once, reused for later batches
-let resultUrl = null;
+let result = null; // what is in the editor, and the file made from it
 
 class Cancelled extends Error {}
-class NothingReadable extends Error {}
+class NothingReadable extends Error {
+  constructor(explanation) {
+    super(translate(explanation));
+    this.explanation = explanation;
+  }
+}
 
 function show(name, state) {
   for (const [key, el] of Object.entries(views)) el.hidden = key !== name;
   document.body.dataset.state = state;
 }
 
-function clock(seconds) {
-  const s = Math.max(0, Math.round(seconds));
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
-  const mm = h ? String(m).padStart(2, "0") : String(m);
-  return (h ? h + ":" : "") + mm + ":" + String(r).padStart(2, "0");
-}
-
 function span(seconds) {
   const s = Math.round(seconds);
-  if (s < 60) return s + "s";
+  if (s < 60) return msg("seconds", { s });
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
-  return h ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m ${String(r).padStart(2, "0")}s`;
+  return h ? msg("hours", { h, m: String(m).padStart(2, "0") }) : msg("minutes", { m, s: String(r).padStart(2, "0") });
 }
 
 function bytes(n) {
-  if (n >= 1e9) return (n / 1e9).toFixed(1) + " GB";
-  if (n >= 1e6) return (n / 1e6).toFixed(0) + " MB";
-  return Math.max(1, Math.round(n / 1e3)) + " KB";
+  const digits = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
+  if (n >= 1e9) return msg("gigabytes", { n: () => (n / 1e9).toLocaleString(language(), digits) });
+  if (n >= 1e6) return msg("megabytes", { n: Math.round(n / 1e6) });
+  return msg("kilobytes", { n: Math.max(1, Math.round(n / 1e3)) });
 }
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const clipCount = (count) => msg(count === 1 ? "clipsOne" : "clipsOther", { count });
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
 
 // ---- choosing files -------------------------------------------------------
@@ -64,11 +70,11 @@ function renderChosen() {
     name.textContent = file.name;
     const size = document.createElement("span");
     size.className = "size";
-    size.textContent = bytes(file.size);
+    say(size, bytes(file.size));
     const remove = document.createElement("button");
     remove.type = "button";
     remove.textContent = "×";
-    remove.setAttribute("aria-label", `Remove ${file.name}`);
+    say(remove, msg("removeFile", { name: file.name }), "ariaLabel");
     remove.onclick = () => { chosen.splice(i, 1); renderChosen(); };
     li.append(name, size, remove);
     list.append(li);
@@ -76,9 +82,9 @@ function renderChosen() {
   $("go").disabled = chosen.length === 0;
 }
 
-function startError(text) {
-  $("start-error").textContent = text;
-  $("start-error").hidden = !text;
+function startError(message) {
+  say($("start-error"), message);
+  $("start-error").hidden = !message;
 }
 
 const drop = $("drop");
@@ -95,38 +101,28 @@ drop.addEventListener("drop", (e) => addFiles(e.dataTransfer.files));
 window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", (e) => e.preventDefault());
 
-$("go").onclick = () => process(chosen.slice());
+$("shape").onchange = () => { $("strip").disabled = !SHAPES[$("shape").value]; };
+$("shape").onchange(); // a reloaded page may come back with another choice
 
-$("sample").onclick = async () => {
-  startError("");
-  try {
-    const response = await fetch("sample/sample.mp4");
-    if (!response.ok) throw new Error(`The sample clip could not be loaded (${response.status})`);
-    process([new File([await response.blob()], "sample.mp4", { type: "video/mp4" })]);
-  } catch (err) {
-    startError(err.message);
-  }
-};
+$("go").onclick = () => process(chosen.slice());
 
 // ---- processing -----------------------------------------------------------
 
 function setProgress(title, percent, message, found) {
-  $("progress-title").textContent = title;
+  say($("progress-title"), msg(title));
   $("bar-fill").style.width = Math.min(100, percent).toFixed(1) + "%";
   $("bar-fill").parentElement.setAttribute("aria-valuenow", Math.round(percent));
-  $("progress-message").textContent = message || "";
-  $("progress-found").textContent = found || "";
+  say($("progress-message"), message ?? "");
+  say($("progress-found"), found ?? "");
 }
 
 // The detector, or null plus the reason animal detection is unavailable.
 function getDetector() {
   detectorReady ??= loadDetector().then(
-    (detector) => ({ detector, note: detector.backend === "wasm"
-      ? "This browser has no WebGPU, so detection ran in a slower mode. A current Chrome, Edge or Safari is several times faster."
-      : "" }),
+    (detector) => ({ detector, note: detector.backend === "wasm" ? msg("slowMode") : null }),
     (err) => {
       detectorReady = null; // allow a retry next time
-      return { detector: null, note: `The animal detection model could not be loaded, so this run kept anything that moved. (${err.message})` };
+      return { detector: null, note: msg("noModel", { reason: explain(err) }) };
     },
   );
   return detectorReady;
@@ -140,78 +136,93 @@ async function process(files) {
   let joiner = null;
 
   show("progress", "working");
-  setProgress("Getting ready", 0, "Opening the footage");
+  setProgress("gettingReady", 0, msg("opening"));
   try {
     const warnings = [];
     for (const file of files.sort(byName)) {
       try {
         videos.push(await openVideo(file));
       } catch (err) {
-        warnings.push(`Skipped ${file.name}: ${err.message}.`);
+        warnings.push(msg("skipped", { name: file.name, reason: explain(err) }));
       }
       check();
     }
-    if (!videos.length) throw new NothingReadable(warnings.join(" ") || "No footage to look at.");
+    if (!videos.length) throw new NothingReadable(warnings.length ? warnings : msg("nothingToRead"));
 
-    setProgress("Getting ready", 0, "Loading the animal detection model (about 10 MB, first time only)");
+    setProgress("gettingReady", 0, msg("loadingModel"));
     const { detector, note } = await getDetector();
     check();
 
     const settings = scanSettings(Number($("sensitivity").value), $("keep-people").checked);
     const padBefore = Number($("pad-before").value) || 0;
     const padAfter = Number($("pad-after").value) || 0;
+    const shapeName = $("shape").value;
+    const shape = SHAPES[shapeName]; // none for the shape of the original
+    const stripChoice = $("strip").value;
     const withAudio = videos.some((v) => v.audioSamples);
     const total = videos.reduce((sum, v) => sum + v.duration, 0);
-    const segments = [];
+    const clips = [];
     let done = 0; // seconds of source footage fully handled
 
     for (const [i, video] of videos.entries()) {
-      const label = videos.length > 1 ? `${video.name} (${i + 1} of ${videos.length})` : video.name;
-      const found = () => segments.length
-        ? `${plural(segments.length, "clip")} found so far, ${span(joiner.length)}`
+      const label = videos.length > 1 ? msg("fileOf", { name: video.name, number: i + 1, count: videos.length }) : video.name;
+      const found = () => clips.length
+        ? msg("foundSoFar", { clips: clipCount(clips.length), length: span(lengthOf(clips)) })
         : "";
 
       const hits = await scanVideo(video, detector, settings, {
         isCancelled,
-        onProgress: (f) => setProgress("Looking for animals", (100 * (done + video.duration * SCAN_SHARE * f)) / total, label, found()),
+        onProgress: (f) => setProgress("looking", (100 * (done + video.duration * SCAN_SHARE * f)) / total, label, found()),
       });
       check();
 
-      const kept = buildSegments(hits, video.duration, { sampleInterval: SAMPLE_INTERVAL, padBefore, padAfter });
-      for (const [k, segment] of kept.entries()) {
-        joiner ??= await Joiner.create(video, withAudio);
-        const outStart = joiner.length;
-        await joiner.addSegment(video, segment.start, segment.end, {
+      const kept = buildSegments(hits.map((hit) => hit.t), video.duration, { sampleInterval: SAMPLE_INTERVAL, padBefore, padAfter });
+      let strip = NO_STRIP, crop = null;
+      if (shape && kept.length) {
+        if (stripChoice === "cut") strip = FIXED_STRIP;
+        else if (stripChoice === "auto") strip = await findStrip(video);
+        crop = cropTo(shape, video, strip);
+      }
+      const gain = await soundGain(video, kept, { isCancelled });
+      check();
+      const rooms = roomFor(kept, video.duration);
+      for (const [k, { start, end }] of kept.entries()) {
+        joiner ??= await Joiner.create(video, withAudio, { shape, draft: true });
+        const { from, to } = rooms[k], at = joiner.length;
+        const track = crop && trackAnimal(hits.filter((hit) => hit.t >= start && hit.t <= end));
+        const path = crop && cameraPath(track, from, to, crop.share, strip.left);
+        await joiner.addSegment(video, from, to, {
+          crop,
+          path,
+          gain,
           isCancelled,
           onProgress: (f) => setProgress(
-            "Cutting clips",
+            "cutting",
             (100 * (done + video.duration * (SCAN_SHARE + ((1 - SCAN_SHARE) * (k + f)) / kept.length))) / total,
             label, found(),
           ),
         });
         check();
-        segments.push({ file: video.name, start: segment.start, end: segment.end, outStart });
+        clips.push({ file: video.name, video, from, to, start, end, at, crop, path, gain });
       }
       done += video.duration;
     }
 
     const notes = [note, ...warnings].filter(Boolean);
-    const files_ = videos.map((v) => ({ name: v.name, duration: v.duration }));
     if (!joiner) return showEmpty(notes, total);
 
-    setProgress("Finishing", 100, "Joining the clips");
-    const kept = joiner.length;
-    const blob = await joiner.finish();
+    setProgress("finishing", 100, msg("joining"));
+    const draft = await joiner.finish();
     joiner = null;
     check();
-    showResult({ blob, segments, files: files_, total, kept, notes });
+    showResult({ draft, clips, videos, withAudio, total, notes, shapeName });
   } catch (err) {
     if (joiner) await joiner.cancel();
     if (err instanceof Cancelled) return;
     if (!(err instanceof NothingReadable)) console.error(err);
-    showFailure(err.message || String(err));
+    showFailure(explain(err));
   } finally {
-    for (const video of videos) video.input.dispose();
+    if (result?.videos !== videos) for (const video of videos) video.input.dispose();
     if (run === current) run = null;
   }
 }
@@ -219,7 +230,8 @@ async function process(files) {
 $("cancel").onclick = () => {
   if (run) run.cancelled = true;
   run = null;
-  show("start", "idle");
+  if (result) show("result", "done");
+  else show("start", "idle");
 };
 
 window.addEventListener("beforeunload", (e) => { if (run) e.preventDefault(); });
@@ -227,7 +239,7 @@ window.addEventListener("beforeunload", (e) => { if (run) e.preventDefault(); })
 // ---- result ---------------------------------------------------------------
 
 function showNotes(notes) {
-  $("notice").textContent = notes.join(" ");
+  say($("notice"), notes);
   $("notice").hidden = notes.length === 0;
 }
 
@@ -235,10 +247,8 @@ function showEmpty(notes, total) {
   showNotes(notes);
   $("result-done").hidden = true;
   $("result-empty").hidden = false;
-  $("empty-title").textContent = "No animals found";
-  $("empty-detail").textContent =
-    `Checked ${span(total)} of footage and found nothing to keep. ` +
-    "Raising the sensitivity may catch small or distant animals.";
+  say($("empty-title"), msg("noAnimals"));
+  say($("empty-detail"), msg("noAnimalsDetail", { length: span(total) }));
   show("result", "empty");
 }
 
@@ -246,70 +256,101 @@ function showFailure(message) {
   showNotes([]);
   $("result-done").hidden = true;
   $("result-empty").hidden = false;
-  $("empty-title").textContent = "Something went wrong";
-  $("empty-detail").textContent = message;
+  say($("empty-title"), msg("wentWrong"));
+  say($("empty-detail"), message);
   show("result", "error");
 }
 
-function showResult({ blob, segments, files, total, kept, notes }) {
-  showNotes(notes);
+// The videos stay open: the file is made from them once it is asked for.
+function showResult({ draft, clips, videos, withAudio, total, notes, shapeName }) {
+  const shape = SHAPES[shapeName];
+  result = { clips, videos, withAudio, total, notes, shape, shapeName, file: null, url: null };
+  say($("download"), msg(shape ? "downloadShort" : "downloadVideo"));
   $("result-done").hidden = false;
   $("result-empty").hidden = true;
-
-  $("summary").textContent = `Kept ${span(kept)} of ${span(total)} in ${plural(segments.length, "clip")}`;
-  resultUrl = URL.createObjectURL(blob);
-  const player = $("player");
-  player.src = resultUrl;
-  const download = $("download");
-  download.href = resultUrl;
-  download.download = `animals-${new Date().toLocaleDateString("sv")}.mp4`;
-  download.textContent = `Download video (${bytes(blob.size)})`;
-
-  // Timeline: where the kept parts sit within all the original footage.
-  const offsets = {};
-  let offset = 0;
-  for (const file of files) { offsets[file.name] = offset; offset += file.duration; }
-  const timeline = $("timeline");
-  timeline.replaceChildren();
-  for (const seg of segments) {
-    const mark = document.createElement("i");
-    mark.style.left = (100 * (offsets[seg.file] + seg.start)) / total + "%";
-    mark.style.width = (100 * (seg.end - seg.start)) / total + "%";
-    timeline.append(mark);
-  }
-
-  $("clips-title").textContent = plural(segments.length, "clip");
-  const clips = $("clips");
-  clips.replaceChildren();
-  for (const seg of segments) {
-    const li = document.createElement("li");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.title = "Play this clip";
-    const at = document.createElement("span");
-    at.className = "at";
-    at.textContent = clock(seg.outStart);
-    const source = document.createElement("span");
-    source.className = "src";
-    source.textContent = seg.file;
-    const range = document.createElement("span");
-    range.className = "range";
-    range.textContent = `${clock(seg.start)} to ${clock(seg.end)}`;
-    button.append(at, source, range);
-    button.onclick = () => { player.currentTime = seg.outStart; player.play(); };
-    li.append(button);
-    clips.append(li);
-  }
   show("result", "done");
+  edited();
+  openEditor({ draft, clips, size: outputSize(clips[0].video, shape), changed: edited });
+}
+
+// Brings the page in line with what was just changed; a file made before that
+// is no longer the right one.
+function edited() {
+  const { clips, total, notes, shape } = result, length = lengthOf(clips);
+  say($("summary"), msg("summary", { kept: span(length), total: span(total), clips: clipCount(clips.length) }));
+  showNotes(shape && length > SHORT_LIMIT
+    ? [...notes, msg("tooLong", { length: span(length), limit: span(SHORT_LIMIT) })]
+    : notes);
+  forgetFile();
+}
+
+function forgetFile() {
+  if (result.url) URL.revokeObjectURL(result.url);
+  result.file = result.url = null;
+  $("file-ready").hidden = true;
+}
+
+function fileName() {
+  const { shape, shapeName } = result, today = new Date().toLocaleDateString("sv");
+  const name = !shape ? translate(msg("fileName")) : shapeName === "9:16" ? "short" : `short-${shapeName.replace(":", "x")}`;
+  return `${name}-${today}.mp4`;
+}
+
+$("download").onclick = async () => {
+  if (!result.file && !(await makeFile())) return;
+  const link = document.createElement("a");
+  link.href = result.url;
+  link.download = fileName();
+  link.click();
+};
+
+// Returns whether there is a file now.
+async function makeFile() {
+  const { clips, shape, withAudio } = result, total = lengthOf(clips);
+  const current = run = { cancelled: false };
+  const isCancelled = () => current.cancelled;
+  let joiner = null;
+
+  pauseEditor();
+  show("progress", "working");
+  setProgress("creating", 0);
+  try {
+    joiner = await Joiner.create(clips[0].video, withAudio, { shape, caption: await captionLayer() });
+    for (const { video, start, end, crop, path, gain } of clips) {
+      const before = joiner.length;
+      await joiner.addSegment(video, start, end, {
+        crop, path, gain, isCancelled,
+        onProgress: (f) => setProgress("creating", (100 * (before + f * (end - start))) / total),
+      });
+      if (isCancelled()) return false;
+    }
+    const file = await joiner.finish();
+    joiner = null;
+    if (isCancelled()) return false;
+    Object.assign(result, { file, url: URL.createObjectURL(file) });
+    say($("file-ready"), msg("fileReady", { name: fileName, size: bytes(file.size) }));
+    $("file-ready").hidden = false;
+    show("result", "done");
+    return true;
+  } catch (err) {
+    if (isCancelled()) return false;
+    console.error(err);
+    showNotes([msg("wentWrong"), explain(err)]);
+    show("result", "done");
+    return false;
+  } finally {
+    if (joiner) await joiner.cancel();
+    if (run === current) run = null;
+  }
 }
 
 function startOver() {
-  const player = $("player");
-  player.pause();
-  player.removeAttribute("src");
-  player.load();
-  if (resultUrl) URL.revokeObjectURL(resultUrl);
-  resultUrl = null;
+  if (result) {
+    forgetFile();
+    closeEditor();
+    for (const video of result.videos) video.input.dispose();
+    result = null;
+  }
   chosen = [];
   renderChosen();
   startError("");

@@ -1,18 +1,18 @@
 // Minimal static file server for local use and the browser test.
 import { createReadStream, statSync } from "node:fs";
 import { createServer } from "node:http";
-import { extname, join, normalize } from "node:path";
+import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript",
-  ".css": "text/css", ".mp4": "video/mp4", ".onnx": "application/octet-stream",
+  ".css": "text/css", ".mp4": "video/mp4", ".onnx": "application/octet-stream", ".woff2": "font/woff2",
 };
 
 export function serve(port = 0) {
   const server = createServer((req, res) => {
-    let path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname));
+    let path = decodeURIComponent(new URL(req.url, "http://x").pathname);
     if (path.endsWith("/")) path += "index.html";
     const file = join(ROOT, path);
     try {
@@ -28,5 +28,5 @@ export function serve(port = 0) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const server = await serve(Number(process.argv[2]) || 8770);
-  console.log(`Trailcut at http://127.0.0.1:${server.address().port}/`);
+  console.log(`TrailClip at http://127.0.0.1:${server.address().port}/`);
 }

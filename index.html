@@ -3,62 +3,82 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Trailcut</title>
-  <meta name="description" content="Drop in wildlife-camera footage and get back one video with only the animals. Runs entirely in your browser.">
+  <title>TrailClip</title>
+  <meta name="description" data-i18n-content="pageDescription" content="Drop in wildlife-camera footage and get back an upright 9:16 Short that follows the animal. Runs entirely in your browser.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%A6%8A%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
 </head>
 <body data-state="idle">
   <main>
     <header>
-      <h1>Trailcut</h1>
-      <p>Drop in wildlife-camera footage. Get back one video with only the animals.</p>
+      <div class="top">
+        <h1>TrailClip</h1>
+        <select id="language" data-i18n-label="language" aria-label="Language"></select>
+      </div>
+      <p data-i18n="intro">Drop in wildlife-camera footage. Get back an upright Short that follows the animal.</p>
     </header>
 
     <section id="view-start" class="view">
       <label id="drop" class="drop" tabindex="0">
         <input id="picker" type="file" accept="video/*,.avi,.mkv,.mts,.m2ts" multiple hidden>
-        <strong>Drop videos here</strong>
-        <span>or click to choose files</span>
+        <strong data-i18n="drop">Drop videos here</strong>
+        <span data-i18n="dropHint">or click to choose files</span>
       </label>
 
       <ul id="chosen" class="files"></ul>
 
       <div class="settings">
+        <label class="field wide">
+          <span data-i18n="format">Format</span>
+          <select id="shape">
+            <option value="9:16" selected data-i18n="format9x16">9:16 for Shorts and Reels (standard)</option>
+            <option value="4:5" data-i18n="format4x5">4:5 for the Instagram feed</option>
+            <option value="3:4" data-i18n="format3x4">3:4 for the Instagram feed and profile</option>
+            <option value="1:1" data-i18n="format1x1">1:1 square, for Shorts and feeds</option>
+            <option value="original" data-i18n="formatOriginal">Original shape, not following the animal</option>
+          </select>
+        </label>
+        <label class="field wide">
+          <span data-i18n="strip">Camera's date and temperature bar</span>
+          <select id="strip">
+            <option value="auto" selected data-i18n="stripAuto">Find it and leave it out of the Short</option>
+            <option value="cut" data-i18n="stripCut">Always cut off the bottom of the picture (if letters are left over)</option>
+            <option value="keep" data-i18n="stripKeep">Keep it</option>
+          </select>
+        </label>
         <label class="field">
-          <span>Sensitivity</span>
+          <span data-i18n="sensitivity">Sensitivity</span>
           <input id="sensitivity" type="range" min="0" max="1" step="0.05" value="0.5">
-          <small><span>Fewer false clips</span><span>Miss nothing</span></small>
+          <small><span data-i18n="sensitivityLow">Fewer false clips</span><span data-i18n="sensitivityHigh">Miss nothing</span></small>
         </label>
         <label class="field narrow">
-          <span>Keep before</span>
+          <span data-i18n="keepBefore">Keep before</span>
           <span class="unit"><input id="pad-before" type="number" min="0" max="30" step="0.5" value="2"> s</span>
         </label>
         <label class="field narrow">
-          <span>Keep after</span>
+          <span data-i18n="keepAfter">Keep after</span>
           <span class="unit"><input id="pad-after" type="number" min="0" max="30" step="0.5" value="3"> s</span>
         </label>
         <label class="check">
           <input id="keep-people" type="checkbox">
-          <span>Also keep people and vehicles</span>
+          <span data-i18n="keepPeople">Also keep people and vehicles</span>
         </label>
       </div>
 
       <div class="row">
-        <button id="go" class="primary" disabled>Find the animals</button>
-        <button id="sample" class="linkish" type="button">or try a sample clip</button>
+        <button id="go" class="primary" disabled data-i18n="go">Find the animals</button>
       </div>
       <p id="start-error" class="error" hidden></p>
-      <p class="hint">Everything runs in this browser tab. Your footage is never uploaded and your original files are not changed.</p>
+      <p class="hint" data-i18n="privacy">Everything runs in this browser tab. Your footage is never uploaded and your original files are not changed.</p>
     </section>
 
     <section id="view-progress" class="view" hidden>
-      <h2 id="progress-title">Getting ready</h2>
+      <h2 id="progress-title"></h2>
       <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div id="bar-fill"></div></div>
       <p id="progress-message" class="muted"></p>
       <p id="progress-found" class="muted"></p>
-      <p class="hint">Keep this tab open and in front; browsers slow down tabs in the background.</p>
-      <button id="cancel" class="quiet">Cancel</button>
+      <p class="hint" data-i18n="progressHint">Keep this tab open and in front; browsers slow down tabs in the background.</p>
+      <button id="cancel" class="quiet" data-i18n="cancel">Cancel</button>
     </section>
 
     <section id="view-result" class="view" hidden>
@@ -66,28 +86,81 @@
 
       <div id="result-done" hidden>
         <h2 id="summary"></h2>
-        <video id="player" controls preload="metadata"></video>
-        <div id="timeline" class="timeline" title="Kept parts of the original footage"></div>
-        <div class="actions">
-          <a id="download" class="primary">Download video</a>
-          <button id="again" class="quiet">Start over</button>
+        <div id="editor" class="editor">
+          <div id="stage" class="stage">
+            <video id="player" preload="auto" playsinline></video>
+            <i id="safe" class="safe" hidden></i>
+            <canvas id="caption"></canvas>
+            <div id="grip" class="grip" tabindex="0" data-i18n-title="moveText" title="Drag the text to move it" hidden></div>
+          </div>
+          <div class="side">
+            <div class="cut">
+              <h3 data-i18n="cutTitle">Beginning and end</h3>
+              <p class="muted" data-i18n="cutHint">Drag the two ends of the bar to choose where the clip begins and ends.</p>
+              <div class="over">
+                <button id="play" class="play" type="button"></button>
+                <span id="time"></span>
+                <div id="clips" class="clips" role="group"></div>
+              </div>
+              <div class="trim">
+                <div id="track" class="track">
+                  <div id="film" class="film"></div>
+                  <i class="before"></i><i class="after"></i><i class="kept"></i>
+                  <b id="cut-start" class="handle" role="slider" tabindex="0"></b>
+                  <b id="cut-end" class="handle" role="slider" tabindex="0"></b>
+                  <i id="head"></i>
+                </div>
+              </div>
+              <div class="under">
+                <span id="start-time"></span>
+                <span id="end-time"></span>
+              </div>
+            </div>
+            <div class="write">
+              <label class="field">
+                <span data-i18n="text">Text on the video</span>
+                <textarea id="text" rows="2" maxlength="300"></textarea>
+              </label>
+              <div class="pair">
+                <label class="field">
+                  <span data-i18n="font">Font</span>
+                  <select id="font"></select>
+                </label>
+                <label class="field">
+                  <span data-i18n="place">Place of the text</span>
+                  <select id="place">
+                    <option value="top" selected data-i18n="placeTop">Top</option>
+                    <option value="bottom" data-i18n="placeBottom">Bottom</option>
+                    <option value="free" data-i18n="placeFree">Free (drag it)</option>
+                  </select>
+                </label>
+              </div>
+              <p id="place-hint" class="muted"></p>
+              <label class="field">
+                <span data-i18n="textSize">Text size</span>
+                <input id="text-size" type="range" min="0.04" max="0.18" step="0.005" value="0.08">
+              </label>
+            </div>
+          </div>
         </div>
-        <details open>
-          <summary id="clips-title"></summary>
-          <ol id="clips" class="clips"></ol>
-        </details>
+        <p id="file-ready" class="muted" hidden></p>
+        <div class="actions">
+          <button id="download" class="primary" type="button"></button>
+          <button id="again" class="quiet" data-i18n="again">Start over</button>
+        </div>
       </div>
 
       <div id="result-empty" hidden>
         <h2 id="empty-title"></h2>
         <p id="empty-detail" class="muted"></p>
-        <button id="again-empty" class="primary">Try other footage</button>
+        <button id="again-empty" class="primary" data-i18n="tryOther">Try other footage</button>
       </div>
     </section>
 
     <footer>
-      Animal detection by <a href="https://github.com/microsoft/CameraTraps">MegaDetector</a>.
-      <a href="https://github.com/jonasvh24/trailcut">Source</a>
+      <span data-i18n="detectionBy">Animal detection by</span> <a href="https://github.com/microsoft/CameraTraps">MegaDetector</a>.
+      <span data-i18n="basedOn">Based on</span> <a href="https://github.com/jonasvh24/trailcut">Trailcut</a> (AGPL-3.0).
+      <a href="https://github.com/brazilianwildcats/trailclip" data-i18n="sourceCode">Source code of TrailClip</a>.
     </footer>
   </main>
   <script type="module" src="js/app.js"></script>
