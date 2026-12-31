@@ -300,10 +300,9 @@ function showSafe({ left, top, right, bottom, buttons }) {
 
 function usePlaces() {
   const free = texts.some(({ place }) => place.value === "free");
-  const hint = isShort(overlay) ? (free ? "freeHint" : "placeHint") : free ? "moveText" : null;
-  $("place-hint").hidden = !hint;
+  $("place-hint").hidden = !free;
   $("app-field").hidden = !isShort(overlay);
-  if (hint) say($("place-hint"), msg(hint));
+  say($("place-hint"), msg(isShort(overlay) ? "freeHint" : "moveText"));
   write();
 }
 

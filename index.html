@@ -12,16 +12,14 @@
   <meta property="og:description" content="Free tool that turns trail camera videos into vertical Shorts and Reels. It finds and follows the animal in your browser. No upload.">
   <meta name="twitter:card" content="summary">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%A6%8A%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css?v=646b1d06">
+  <link rel="stylesheet" href="style.css?v=ae6b46a4">
 </head>
 <body data-state="idle">
   <main>
     <header>
-      <div class="top">
-        <h1>TrailClip</h1>
-        <select id="language" data-i18n-label="language" aria-label="Language"></select>
-      </div>
-      <p data-i18n="intro">Drop in your trail camera videos. Get back a vertical Short that follows the animal.</p>
+      <h1>TrailClip</h1>
+      <p data-i18n="intro">Turns trail camera videos into a vertical Short that follows the animal.</p>
+      <select id="language" data-i18n-label="language" aria-label="Language"></select>
     </header>
 
     <section id="view-start" class="view">
@@ -34,12 +32,11 @@
           <input id="picker" type="file" accept="video/*,.avi,.mkv,.mts,.m2ts" multiple hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5m0 0L7.5 9.5M12 5l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
           <strong class="mouse" data-i18n="drop">Drop videos here</strong>
-          <span class="mouse" data-i18n="dropHint">or click to choose files</span>
+          <span class="mouse" data-i18n="dropHint">or click to choose</span>
           <strong class="touch" data-i18n="choose">Choose videos</strong>
           <b data-i18n="addMore">Add more videos</b>
         </label>
         <ul id="chosen" class="files"></ul>
-        <p id="next-step" class="muted"></p>
       </div>
 
       <div class="settings">
@@ -54,7 +51,7 @@
           </select>
         </label>
         <label class="field wide">
-          <span data-i18n="strip">Camera's date and temperature bar</span>
+          <span data-i18n="strip">Date and temperature bar</span>
           <select id="strip">
             <option value="auto" selected data-i18n="stripAuto">Find it and leave it out of the Short</option>
             <option value="cut" data-i18n="stripCut">Always cut off the bottom</option>
@@ -82,9 +79,9 @@
 
       <div class="row">
         <button id="go" class="primary" disabled data-i18n="go">Find the animals</button>
+        <p class="hint" data-i18n="privacy">Runs in your browser: your videos are never uploaded or changed.</p>
       </div>
       <p id="start-error" class="error" hidden></p>
-      <p class="hint" data-i18n="privacy">Everything runs in this browser tab. Your footage is never uploaded and your original files are not changed.</p>
     </section>
 
     <section id="view-progress" class="view" hidden>
@@ -92,15 +89,16 @@
       <div class="bar" role="progressbar" aria-labelledby="progress-title" aria-valuemin="0" aria-valuemax="100"><div id="bar-fill"></div></div>
       <p id="progress-message" class="muted"></p>
       <p id="progress-found" class="muted"></p>
-      <p class="hint" data-i18n="progressHint">Keep this tab open and in front; browsers slow down tabs in the background.</p>
-      <button id="cancel" class="quiet" data-i18n="cancel">Cancel</button>
+      <div class="row">
+        <button id="cancel" class="quiet" data-i18n="cancel">Cancel</button>
+        <p class="hint" data-i18n="progressHint">Keep this tab open. In the background it is slower.</p>
+      </div>
     </section>
 
     <section id="view-result" class="view" hidden>
       <p id="notice" class="notice" role="status" hidden></p>
 
       <div id="result-done" hidden>
-        <h2 id="summary" tabindex="-1"></h2>
         <div id="editor" class="editor">
           <div class="shown">
             <div id="stage" class="stage">
@@ -113,9 +111,9 @@
             <p class="legend"><span data-i18n="partKept">Kept</span><span data-i18n="partCut">Cut out</span></p>
           </div>
           <div class="side">
+            <h2 id="summary" tabindex="-1"></h2>
             <div class="cut">
-              <h3 data-i18n="cutTitle">Beginning and end</h3>
-              <p class="muted" data-i18n="cutHint">Drag the two ends of the bar to choose where the clip begins and ends.</p>
+              <h3 data-i18n="cutTitle">Drag the ends to trim</h3>
               <div class="over">
                 <button id="play" class="play" type="button"></button>
                 <span id="time"></span>
@@ -138,19 +136,21 @@
             </div>
             <div class="write">
               <label id="app-field" class="field">
-                <span data-i18n="app">Where you will post it</span>
+                <span data-i18n="app">You will post to</span>
                 <select id="app">
                   <option value="both" data-i18n="appBoth">Shorts and Reels</option>
-                  <option value="shorts" data-i18n="appShorts">Only YouTube Shorts</option>
-                  <option value="reels" data-i18n="appReels">Only Instagram Reels</option>
+                  <option value="shorts" data-i18n="appShorts">YouTube Shorts</option>
+                  <option value="reels" data-i18n="appReels">Instagram Reels</option>
                 </select>
               </label>
               <div class="text" role="group">
-                <label class="field">
-                  <span></span>
-                  <textarea name="words" rows="1" maxlength="300"></textarea>
-                </label>
-                <button name="clear" class="clear" type="button">×</button>
+                <div class="words">
+                  <label class="field">
+                    <span></span>
+                    <textarea name="words" rows="1" maxlength="300"></textarea>
+                  </label>
+                  <button name="clear" class="clear" type="button">×</button>
+                </div>
                 <div class="field looks">
                   <select name="place" data-i18n-title="place" title="Place of the text">
                     <option value="top" selected data-i18n="placeTop">Top</option>
@@ -171,13 +171,13 @@
                 <label class="color"><span data-i18n="tagBackground">Background</span><input id="tag-background" type="color" value="#ffd21f"></label>
               </div>
             </div>
+            <p id="file-ready" class="muted" role="status" hidden></p>
+            <div class="actions">
+              <button id="download" class="primary" type="button"></button>
+              <button id="back" class="quiet" type="button" data-i18n="backToOptions">Back to the options</button>
+              <button id="again" class="quiet" type="button" data-i18n="again">Start over</button>
+            </div>
           </div>
-        </div>
-        <p id="file-ready" class="muted" role="status" hidden></p>
-        <div class="actions">
-          <button id="download" class="primary" type="button"></button>
-          <button id="back" class="quiet" type="button" data-i18n="backToOptions">Back to the options</button>
-          <button id="again" class="quiet" type="button" data-i18n="again">Start over</button>
         </div>
       </div>
 
@@ -195,12 +195,12 @@
         <a href="https://www.instagram.com/brazilianwildcats/" target="_blank" rel="noopener">Instagram</a>
       </p>
       <p>
-        <span data-i18n="detectionBy">Animal detection by</span> <a href="https://github.com/microsoft/CameraTraps" target="_blank" rel="noopener">MegaDetector</a>.
-        <a href="https://github.com/brazilianwildcats/trailclip" target="_blank" rel="noopener" data-i18n="sourceCode">Source code of TrailClip</a> (AGPL-3.0).
+        <span data-i18n="detectionBy">Detection by</span> <a href="https://github.com/microsoft/CameraTraps" target="_blank" rel="noopener">MegaDetector</a>.
+        <a href="https://github.com/brazilianwildcats/trailclip" target="_blank" rel="noopener" data-i18n="sourceCode">Source code</a> (AGPL-3.0).
       </p>
     </footer>
   </main>
-  <script type="importmap">{"imports":{"./js/app.js":"./js/app.js?v=646b1d06","./js/avi.js":"./js/avi.js?v=646b1d06","./js/caption.js":"./js/caption.js?v=646b1d06","./js/cutter.js":"./js/cutter.js?v=646b1d06","./js/detector.js":"./js/detector.js?v=646b1d06","./js/editor.js":"./js/editor.js?v=646b1d06","./js/follow.js":"./js/follow.js?v=646b1d06","./js/i18n.js":"./js/i18n.js?v=646b1d06","./js/loudness.js":"./js/loudness.js?v=646b1d06","./js/motion.js":"./js/motion.js?v=646b1d06","./js/safezone.js":"./js/safezone.js?v=646b1d06","./js/scan.js":"./js/scan.js?v=646b1d06","./js/segments.js":"./js/segments.js?v=646b1d06","./js/strip.js":"./js/strip.js?v=646b1d06","./js/texts.js":"./js/texts.js?v=646b1d06","./js/thumbs.js":"./js/thumbs.js?v=646b1d06","./js/trim.js":"./js/trim.js?v=646b1d06","./vendor/mediabunny.min.mjs":"./vendor/mediabunny.min.mjs?v=646b1d06"}}</script>
-  <script type="module" src="js/app.js?v=646b1d06"></script>
+  <script type="importmap">{"imports":{"./js/app.js":"./js/app.js?v=ae6b46a4","./js/avi.js":"./js/avi.js?v=ae6b46a4","./js/caption.js":"./js/caption.js?v=ae6b46a4","./js/cutter.js":"./js/cutter.js?v=ae6b46a4","./js/detector.js":"./js/detector.js?v=ae6b46a4","./js/editor.js":"./js/editor.js?v=ae6b46a4","./js/follow.js":"./js/follow.js?v=ae6b46a4","./js/i18n.js":"./js/i18n.js?v=ae6b46a4","./js/loudness.js":"./js/loudness.js?v=ae6b46a4","./js/motion.js":"./js/motion.js?v=ae6b46a4","./js/safezone.js":"./js/safezone.js?v=ae6b46a4","./js/scan.js":"./js/scan.js?v=ae6b46a4","./js/segments.js":"./js/segments.js?v=ae6b46a4","./js/strip.js":"./js/strip.js?v=ae6b46a4","./js/texts.js":"./js/texts.js?v=ae6b46a4","./js/thumbs.js":"./js/thumbs.js?v=ae6b46a4","./js/trim.js":"./js/trim.js?v=ae6b46a4","./vendor/mediabunny.min.mjs":"./vendor/mediabunny.min.mjs?v=ae6b46a4"}}</script>
+  <script type="module" src="js/app.js?v=ae6b46a4"></script>
 </body>
 </html>

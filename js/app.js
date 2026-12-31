@@ -76,7 +76,6 @@ function renderChosen() {
   $("drop").classList.toggle("filled", count > 0);
   say($("got"), count ? msg(count === 1 ? "videosOne" : "videosOther", { count }) : "");
   say($("got-size"), count ? bytes(chosen.reduce((sum, file) => sum + file.size, 0)) : "");
-  say($("next-step"), count ? msg("nextStep", { button: msg("go") }) : "");
   list.replaceChildren();
   chosen.forEach((file, i) => {
     const li = document.createElement("li");
