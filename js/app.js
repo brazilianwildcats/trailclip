@@ -2,7 +2,7 @@ import { Joiner, SHAPES, cropTo, openVideo, outputSize, soundGain, videoCodecFor
 import { loadDetector } from "./detector.js";
 import { captionLayer, closeEditor, openEditor, pauseEditor } from "./editor.js";
 import { cameraPath, trackAnimal } from "./follow.js";
-import { explain, language, msg, say, startLanguage, translate } from "./i18n.js";
+import { explain, language, msg, say, startLanguage, translate, unsay } from "./i18n.js";
 import { SAMPLE_INTERVAL, scanSettings, scanVideo } from "./scan.js";
 import { buildSegments } from "./segments.js";
 import { FIXED_STRIP, NO_STRIP, findStrip } from "./strip.js";
@@ -338,6 +338,7 @@ function forgetFile() {
   if (result.url) URL.revokeObjectURL(result.url);
   result.file = result.url = null;
   $("file-ready").hidden = true;
+  unsay($("file-ready")); // its name cannot be translated any more
 }
 
 function fileName() {

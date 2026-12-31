@@ -47,7 +47,7 @@ export function say(element, message, property = "textContent") {
 }
 
 // The element's property is no longer a message, but what somebody typed.
-export function unsay(element, property) {
+export function unsay(element, property = "textContent") {
   delete said.get(element)?.[property];
 }
 

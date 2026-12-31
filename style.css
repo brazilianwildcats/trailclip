@@ -40,6 +40,8 @@
 
 * { box-sizing: border-box; }
 
+html { scrollbar-gutter: stable; } /* or the page moves aside when one screen scrolls */
+
 body {
   margin: 0;
   background: var(--bg);
@@ -47,9 +49,9 @@ body {
   font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
 }
 
-/* As wide on every screen, and low enough for a monitor of 1080 lines. */
+/* As wide on every screen: upright, yet low enough for a monitor of 1080 lines. */
 main {
-  max-width: 1080px;
+  max-width: 800px;
   margin: 0 auto;
   padding: 16px 16px 12px;
 }
@@ -217,7 +219,7 @@ h3 { margin: 0; font-size: 16px; }
 .editor { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px 24px; }
 .side { display: flex; flex: 1 1 280px; flex-direction: column; gap: 16px; min-width: 0; }
 .side h2 { margin: 0; }
-.shown { --cut: color-mix(in srgb, var(--muted) 28%, transparent); align-self: flex-start; flex: 0 1 min(clamp(320px, 100vh - 190px, 620px) * var(--ratio), 50%); min-width: 0; }
+.shown { --cut: color-mix(in srgb, var(--muted) 28%, transparent); align-self: flex-start; flex: 0 1 min(clamp(320px, 100vh - 190px, 620px) * var(--ratio), 48%); min-width: 0; }
 .stage {
   position: relative;
   aspect-ratio: var(--ratio);
@@ -237,9 +239,9 @@ h3 { margin: 0; font-size: 16px; }
 .write #app-field { flex-flow: row wrap; align-items: center; gap: 4px 12px; }
 #app-field select { flex: 0 1 260px; }
 .field textarea { width: 100%; max-height: 130px; resize: vertical; field-sizing: content; } /* grows with the text */
-.text { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
-.words { position: relative; flex: 1 1 220px; min-width: 0; }
-.write .looks { flex: 1 1 380px; flex-flow: row wrap; gap: 8px; min-width: 0; }
+.text { display: flex; flex-direction: column; gap: 8px; }
+.words { position: relative; }
+.write .looks { flex-flow: row wrap; gap: 8px; }
 .looks select { flex: 1 1 124px; width: 0; min-width: 0; }
 .looks .size { display: flex; flex: 1 1 110px; align-items: center; gap: 6px; font-weight: 700; }
 .looks .size::before { content: "A"; font-size: 12px; }
@@ -255,11 +257,6 @@ h3 { margin: 0; font-size: 16px; }
 .color input { width: 36px; height: 30px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: none; cursor: pointer; }
 .clear { position: absolute; top: -7px; right: 0; padding: 4px 8px; border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 20px; line-height: 1; }
 .clear:hover { color: var(--error); }
-@media (min-width: 760px) {
-  /* Whatever scrolls, the button to download stays in sight. */
-  .actions { position: sticky; bottom: 0; padding: 8px 0; margin: auto 0 -8px; background: var(--panel); }
-  html:has([data-state="done"]) { scroll-padding-bottom: 72px; }
-}
 @media (max-width: 759px) {
   /* The picture stays in sight while one trims and writes below it. */
   .shown { position: sticky; z-index: 1; top: 0; flex-basis: 100%; padding: 8px 0; background: var(--panel); box-shadow: 0 0 0 3px var(--panel); }
@@ -356,3 +353,67 @@ footer p { margin: 0; }
 .visit a { padding: 4px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--text); font-weight: 600; text-decoration: none; }
 .visit a:hover { border-color: var(--accent); }
 h2:focus { outline: none; } /* only for going on from there */
+
+/* Not on phones. */
+@media (min-width: 760px) {
+  header p { font-size: 14px; }
+
+  .drop:not(.filled) .ask { padding-block: 48px; }
+  .drop:not(.filled) .ask svg { width: 40px; height: 40px; }
+  .settings { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px 24px; margin: 20px 0; }
+  .settings .field { grid-column: span 2; }
+  .settings .field.narrow { grid-column: span 1; }
+  .settings .check { grid-column: 1 / -1; }
+  .row { flex-flow: column nowrap; gap: 10px; text-align: center; }
+  .row .hint { flex: none; }
+  #go { min-width: 300px; }
+  #start-error { text-align: center; }
+
+  #view-progress, #result-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+  #view-progress { min-height: 440px; }
+  #result-empty { min-height: 398px; }
+  #view-progress .bar { width: min(560px, 100%); }
+  #empty-detail { max-width: 560px; }
+
+  .notice { margin-bottom: 12px; }
+  .side { gap: 14px; }
+  .side h2 { font-size: 17px; }
+  .shown { position: sticky; top: 12px; }
+  .cut { display: grid; grid-template-columns: 40px auto minmax(0, 1fr); column-gap: 10px; }
+  .over { display: contents; }
+  .play { grid-area: 1 / 1 / 3 / 2; }
+  .cut h3 { grid-area: 1 / 2 / 2 / 4; line-height: 20px; }
+  #time { grid-area: 2 / 2 / 3 / 4; line-height: 20px; }
+  .clips-label { grid-area: 3 / 1 / 4 / 3; margin: 8px 0 0; line-height: 33px; }
+  .clips { grid-area: 3 / 3; justify-content: flex-start; margin-top: 8px; }
+  .trim, .under { grid-column: 1 / -1; }
+
+  #app-field select { flex: 1 1 200px; }
+  .text { gap: 6px; }
+  .words .field { flex-direction: row; gap: 10px; }
+  .words .field > span { line-height: 34px; }
+  .words textarea { flex: 1; min-width: 0; padding-right: 30px; }
+  .clear { top: 3px; right: 2px; }
+  .looks select { flex-basis: 112px; padding-inline: 6px; }
+  .looks [name="font"] { flex-basis: 124px; } /* the longest name is Merriweather */
+  .looks .size { flex-basis: 90px; }
+  .color { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .color input { height: 34px; }
+  .write .muted, #file-ready { font-size: 13px; line-height: 1.4; }
+  #file-ready { margin: 0; }
+
+  /* Whatever scrolls, the button to download stays in sight. */
+  .actions { position: sticky; bottom: 0; gap: 8px; padding: 8px 0; margin: auto 0 -8px; background: var(--panel); }
+  #download { flex: 1 0 100%; }
+  .actions .quiet { flex: 1 1 auto; padding: 5px 10px; font-size: 14px; }
+  html:has([data-state="done"]) { scroll-padding-bottom: 112px; }
+
+  /* A wide picture has the controls below it, in two columns. */
+  .editor.wide .shown { position: static; flex-basis: min(clamp(240px, 100vh - 580px, 408px) * var(--ratio), 100%); }
+  .editor.wide .side { flex-basis: 100%; display: grid; grid-template: auto auto auto minmax(95px, 1fr) / minmax(0, 1fr) minmax(0, 1fr); gap: 14px 24px; }
+  .wide #summary { grid-area: 1 / 1; }
+  .wide .cut { grid-area: 2 / 1; }
+  .wide #file-ready { grid-area: 3 / 1; }
+  .wide .write { grid-area: 1 / 2 / -1 / 3; }
+  .wide .actions { grid-area: 1 / 1 / -1 / 2; align-self: end; }
+}
