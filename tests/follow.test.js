@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { cameraPath, positionAt, trackAnimal } from "../js/follow.js";
+import { animalsIn, cameraPath, positionAt, trackAnimal } from "../js/follow.js";
 
 const CROP = 0.316; // 9:16 out of a 16:9 picture
 const FPS = 30;
 const box = (x, more = {}) => ({ score: 0.8, x, w: 0.1, moving: true, ...more });
-const sightings = (seconds, boxesAt) => Array.from({ length: seconds * 4 }, (_, i) => ({ t: i / 4, boxes: boxesAt(i / 4, i) }));
+const sightings = (seconds, boxesAt) => Array.from({ length: seconds * 4 }, (_, i) => ({ t: i / 4, animals: animalsIn(boxesAt(i / 4, i)) }));
 const perFrame = (path, seconds) => Array.from({ length: seconds * FPS }, (_, i) => positionAt(path, i / FPS));
 const steps = (values) => values.slice(1).map((v, i) => v - values[i]);
 const largest = (values) => Math.max(...values.map(Math.abs));
@@ -82,11 +82,28 @@ test("the head of an animal that fills the picture stays clear of its edge", () 
   }
 });
 
+test("the head of an animal that stands still is shown, whichever way it came", () => {
+  const came = (t) => (t < 2 ? 0.1 + 0.2 * t : 0.5); // to the right; then its head is on the left
+  const seen = sightings(12, (t) => [box(came(t), { w: 0.4 })]);
+  for (const { t, animals } of seen) if (t > 3 && Math.round(4 * t) % 3) animals[0].head = 0.33;
+  const path = cameraPath(trackAnimal(seen), 0, 12, CROP);
+  for (let t = 5; t < 12; t += 0.25) assert.ok(positionAt(path, t) - CROP / 2 < 0.3, `cut off at ${t}s`);
+  seen[30].animals[0].head = 0.68; // one mistake of the head finder
+  assert.ok(Math.abs(positionAt(cameraPath(trackAnimal(seen), 0, 12, CROP), 7.5) - positionAt(path, 7.5)) < 0.01);
+});
+
+test("the picture goes all the way to the edge of the source for a head that is there", () => {
+  const seen = sightings(10, () => [box(0.81, { w: 0.36 })]);
+  for (const { animals } of seen) animals[0].head = 0.98;
+  const path = cameraPath(trackAnimal(seen), 0, 10, CROP);
+  for (let t = 0; t < 10; t += 0.25) assert.ok(positionAt(path, t) + CROP / 2 > 0.99, `cut off at ${t}s`);
+});
+
 test("an animal seen in two parts is followed as a whole", () => {
   const parts = [{ ...box(0.58, { w: 0.44 }), score: 0.6 }, { ...box(0.46, { w: 0.46 }), score: 0.4 }];
-  const [{ x, w }] = trackAnimal([{ t: 0, boxes: parts }]);
+  const [{ x, w }] = animalsIn(parts);
   assert.ok(Math.abs(x - w / 2 - 0.23) < 1e-9 && Math.abs(x + w / 2 - 0.8) < 1e-9);
-  const [beside] = trackAnimal([{ t: 0, boxes: [box(0.3, { w: 0.2 }), box(0.48, { w: 0.2, score: 0.7 })] }]);
+  const [beside] = animalsIn([box(0.3, { w: 0.2 }), box(0.48, { w: 0.2, score: 0.7 })]);
   assert.ok(Math.abs(beside.w - 0.2) < 1e-9); // another animal next to it
 });
 

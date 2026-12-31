@@ -1,7 +1,8 @@
 import { Joiner, SHAPES, cropTo, openVideo, outputSize, soundGain, videoCodecFor } from "./cutter.js";
 import { loadDetector } from "./detector.js";
 import { captionLayer, closeEditor, openEditor, pauseEditor } from "./editor.js";
-import { cameraPath, trackAnimal } from "./follow.js";
+import { cameraPath, filling, trackAnimal } from "./follow.js";
+import { loadHeadFinder } from "./head.js";
 import { explain, language, msg, say, startLanguage, translate, unsay } from "./i18n.js";
 import { SAMPLE_INTERVAL, scanSettings, scanVideo } from "./scan.js";
 import { buildSegments } from "./segments.js";
@@ -18,6 +19,7 @@ const SHORT_LIMIT = 180; // seconds; the longest YouTube takes as a Short
 let chosen = [];
 let run = null; // { cancelled } while footage is being processed
 let detectorReady = null; // loaded once, reused for later batches
+let headFinderReady = null; // the same, but only once an animal is large enough to need it
 let result = null; // what is in the editor, and the file made from it
 
 class Cancelled extends Error {}
@@ -157,6 +159,14 @@ function getDetector() {
   return detectorReady;
 }
 
+// Without the head the camera goes by where the animal walks, so a failure here
+// stops nothing and nobody is told.
+async function findHead(frame, animal) {
+  const noHead = (err) => console.warn("No head looked for", err);
+  headFinderReady ??= loadHeadFinder().catch(noHead);
+  return (await headFinderReady)?.find(frame, animal).catch(noHead);
+}
+
 async function process(files) {
   const current = run = { cancelled: false };
   const isCancelled = () => current.cancelled;
@@ -203,6 +213,8 @@ async function process(files) {
 
       try {
         const hits = await scanVideo(video, detector, settings, {
+          findHead: shape && findHead,
+          wide: shape && filling(cropTo(shape, video, FIXED_STRIP).share),
           isCancelled,
           onProgress: (f) => setProgress("looking", (100 * (done + video.duration * SCAN_SHARE * f)) / total, label, found()),
         });
@@ -243,7 +255,7 @@ async function process(files) {
         console.error(err);
         warnings.push(msg("skipped", { name: video.name, reason: err.explanation ?? msg("damaged") }));
         failed++;
-        detectorReady = null; // in case it was the graphics card
+        detectorReady = headFinderReady = null; // in case it was the graphics card
       }
       done += video.duration;
     }

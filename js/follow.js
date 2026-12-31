@@ -22,21 +22,23 @@ const SMOOTHNESS = 8e-3; // against jerks
 const STILLNESS = 0.02; // against moving at all
 const EASING = 4; // rounds of averaging, so it also leaves the edge of the source gently
 const HEADING = 0.06; // movement within 4 s that counts as walking somewhere
-const LEAD = 0.25; // share of the picture kept between its edge and the front of an animal that fills it
+const HEAD_NEAR = 1; // seconds for which a head that was seen tells where it is
+const LEAD = 0.3; // share of the picture kept between its edge and the front of an animal that fills it
 const ROUNDS = 25;
 
 const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
 
-// sightings: [{ t, boxes: [{ score, x, w, moving }] }] in time order, x = centre.
-// Returns [{ t, x, w }]: the one run of boxes that adds up best as a single
-// animal, so the camera does not flick to a stump or to a second animal.
+// sightings: [{ t, animals: [{ score, x, w, moving, head }] }] in time order, x =
+// centre, head = where that is, if known. Returns [{ t, x, w, head }]: the one run
+// that adds up best as a single animal, so the camera does not flick to a stump or
+// to a second animal.
 export function trackAnimal(sightings) {
   const frames = [];
   let best = null;
-  for (const { t, boxes } of sightings) {
-    const nodes = strongest(boxes).map(({ x, w, score, moving }) => {
+  for (const { t, animals } of sightings) {
+    const nodes = animals.map(({ x, w, score, moving, head = null }) => {
       const value = moving ? score : STILL_WEIGHT * score;
-      const node = { t, x, w, moving, total: value, previous: null };
+      const node = { t, x, w, head, moving, total: value, previous: null };
       const consider = (from, cost) => {
         if (from.total - cost + value > node.total) {
           node.total = from.total - cost + value;
@@ -52,7 +54,7 @@ export function trackAnimal(sightings) {
     for (const node of nodes) if (!best || node.total > best.total) best = node;
   }
   const track = [];
-  for (let node = best; node; node = node.previous) track.push({ t: node.t, x: node.x, w: node.w });
+  for (let node = best; node; node = node.previous) track.push({ t: node.t, x: node.x, w: node.w, head: node.head });
   return track.reverse();
 }
 
@@ -67,7 +69,8 @@ function stepCost(from, to) {
 }
 
 // The detector reports the same animal several times over; keep one box of each.
-function strongest(boxes) {
+// boxes: [{ score, x, y, w, h, moving }], x and y the centre.
+export function animalsIn(boxes) {
   const kept = [];
   for (const box of [...boxes].sort((a, b) => b.score - a.score)) {
     const same = kept.some((k) => Math.abs(k.x - box.x) < 0.5 * Math.min(k.w, box.w));
@@ -80,17 +83,23 @@ function strongest(boxes) {
 // Of a large animal close by, it may see the body in one box and the head with
 // some of the body in another. This is the box around all of it.
 function whole(box, boxes) {
-  let left = box.x - box.w / 2, right = box.x + box.w / 2;
-  for (const { x, w, score, moving } of [...boxes].sort((a, b) => b.score - a.score)) {
+  let left = box.x - box.w / 2, right = box.x + box.w / 2, top = box.y - box.h / 2, bottom = box.y + box.h / 2;
+  for (const { x, y, w, h, score, moving } of [...boxes].sort((a, b) => b.score - a.score)) {
     if (score < PART * box.score || (box.moving && !moving)) continue;
     const from = x - w / 2, to = x + w / 2;
     if (Math.min(to, right) - Math.max(from, left) <= SHARED * Math.min(w, right - left)) continue;
     if (Math.max(left - from, 0) + Math.max(to - right, 0) < MORE * (right - left)) continue;
     left = Math.min(left, from);
     right = Math.max(right, to);
+    top = Math.min(top, y - h / 2);
+    bottom = Math.max(bottom, y + h / 2);
   }
-  return { ...box, x: (left + right) / 2, w: right - left };
+  return { ...box, x: (left + right) / 2, y: (top + bottom) / 2, w: right - left, h: bottom - top };
 }
+
+// How wide an animal has to be for its middle and its front not to fit the picture
+// with room to spare.
+export const filling = (cropWidth) => (1 - 2 * LEAD) * cropWidth;
 
 // Centre of the picture from `start` to `end` (seconds), moving like a slowly
 // panned camera: it all but rests while the animal only shifts about, and
@@ -104,17 +113,24 @@ export function cameraPath(track, start, end, cropWidth, left = 0) {
   const count = Math.max(4, Math.ceil((end - start) * POINTS_PER_SECOND - 1e-6) + 1);
   const times = Array.from({ length: count }, (_, i) => start + i / POINTS_PER_SECOND);
 
-  // Of an animal that fills the picture, show the end it is walking towards: the head.
-  const headings = times.map((t) => between(track, t + 2, "x") - between(track, t - 2, "x"));
-  let heading = Math.sign(headings.find((v) => Math.abs(v) > HEADING) ?? 0);
-  const sides = headings.map((v) => (Math.abs(v) > HEADING ? (heading = Math.sign(v)) : heading));
+  // Of an animal that fills the picture, show the front: the head where that was
+  // seen, or else the end it walks towards. As a share of half its width, from the
+  // middle: -1 is its left end, 1 its right end.
+  let front = null;
+  const fronts = times.map((t) => {
+    const walked = between(track, t + 2, "x") - between(track, t - 2, "x");
+    return (front = headNear(track, t) ?? (Math.abs(walked) > HEADING ? Math.sign(walked) : front));
+  });
+  const first = fronts.find((v) => v !== null) ?? 0;
   const reach = POINTS_PER_SECOND / 2;
   const target = times.map((t, i) => {
     let side = 0;
-    for (let k = i - reach; k <= i + reach; k++) side += sides[clamp(k, 0, count - 1)];
+    for (let k = i - reach; k <= i + reach; k++) side += fronts[clamp(k, 0, count - 1)] ?? first;
     side /= 2 * reach + 1;
-    const ahead = Math.max(0, between(track, t, "w") / 2 - (0.5 - LEAD) * cropWidth);
-    return clamp(between(track, t, "x") + side * ahead, lowest, highest);
+    const ahead = Math.max(0, (Math.abs(side) * between(track, t, "w")) / 2 - (0.5 - LEAD) * cropWidth);
+    // Past the edge of the source by the slack, or else it would stop short of that edge.
+    const past = Math.min(ahead, SLACK);
+    return clamp(between(track, t, "x") + Math.sign(side) * ahead, lowest - past, highest + past);
   });
 
   // Least squares on "stay near the target", "third differences are small" and
@@ -157,6 +173,12 @@ export function positionAt({ start, points }, t) {
   const i = Math.min(last - 1, Math.floor(at)), f = at - i;
   const [a, b, c, d] = [i - 1, i, i + 1, i + 2].map((k) => points[clamp(k, 0, last)]);
   return ((1 - f) ** 3 * a + (3 * f ** 3 - 6 * f * f + 4) * b + (-3 * f ** 3 + 3 * f * f + 3 * f + 1) * c + f ** 3 * d) / 6;
+}
+
+// Where the head was seen around time t (the median), as cameraPath() counts it, or null.
+function headNear(track, t) {
+  const seen = track.filter((p) => Number.isFinite(p.head) && Math.abs(p.t - t) <= HEAD_NEAR).map((p) => (2 * (p.head - p.x)) / p.w);
+  return seen.length ? clamp(seen.sort((a, b) => a - b)[seen.length >> 1], -1, 1) : null;
 }
 
 // Value of the track at time t, in a straight line between sightings.

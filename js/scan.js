@@ -1,5 +1,6 @@
 // One pass over a video: motion gate first, animal detector where it matters.
 
+import { animalsIn } from "./follow.js";
 import { GLOBAL_CHANGE, MotionGate, SCAN_WIDTH } from "./motion.js";
 
 export const SAMPLE_INTERVAL = 0.25; // seconds between looked-at frames
@@ -37,9 +38,11 @@ export function needed(box, t, settings, gate) {
 }
 
 // Returns the sampled frames that show something worth keeping, as
-// [{ t, boxes }]: seconds from the start of the video, and the boxes that
-// qualified. With no detector this falls back to motion only, without boxes.
-export async function scanVideo(video, detector, settings, { onProgress = () => {}, isCancelled = () => false } = {}) {
+// [{ t, animals }]: seconds from the start of the video, and the animals (or
+// people, vehicles) that qualified. With no detector this falls back to motion
+// only, without animals. findHead(frame, animal): says where the head is, asked
+// for animals wider than `wide`.
+export async function scanVideo(video, detector, settings, { findHead = null, wide = 1, onProgress = () => {}, isCancelled = () => false } = {}) {
   const { firstTimestamp, duration, width, height } = video;
   const size = detector
     ? detector.frameSize(width, height)
@@ -67,19 +70,20 @@ export async function scanVideo(video, detector, settings, { onProgress = () => 
     smallContext.drawImage(frame.canvas, 0, 0, SCAN_WIDTH, smallHeight);
     const moved = gate.changed(smallContext.getImageData(0, 0, SCAN_WIDTH, smallHeight).data, SCAN_WIDTH, smallHeight, t);
 
-    let hit, boxes = [];
+    let hit, animals = [];
     if (!detector) {
       hit = moved >= settings.motionFraction && moved <= GLOBAL_CHANGE;
     } else if (moved >= settings.motionFraction || sinceHit <= HOLD_SAMPLES || sample % HEARTBEAT_SAMPLES === 0) {
-      boxes = (await detector.detections(frame.canvas, settings.moving))
+      animals = animalsIn((await detector.detections(frame.canvas, settings.moving))
         .filter((box) => settings.wanted.includes(box.category) && box.score >= needed(box, t, settings, gate))
-        .map((box) => ({ ...box, moving: movedLately(box, t, gate) }));
-      hit = boxes.length > 0;
+        .map((box) => ({ ...box, moving: movedLately(box, t, gate) })));
+      if (findHead) for (const animal of animals) if (animal.w > wide) animal.head = await findHead(frame.canvas, animal);
+      hit = animals.length > 0;
     } else {
       hit = false;
     }
 
-    if (hit) { hits.push({ t, boxes }); sinceHit = 0; } else sinceHit++;
+    if (hit) { hits.push({ t, animals }); sinceHit = 0; } else sinceHit++;
     sample++;
     onProgress(Math.min(1, t / duration));
   }

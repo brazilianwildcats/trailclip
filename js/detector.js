@@ -12,9 +12,14 @@ const STRIDE = 32;
 const LONG_SIDE = 1280;
 
 export async function loadDetector() {
+  const { ort, session, backend } = await openModel(MODEL_URL);
+  return new Detector(ort, session, backend);
+}
+
+export async function openModel(url) {
   const ort = await import(ORT_URL);
   ort.env.logLevel = "error";
-  const response = await fetch(MODEL_URL);
+  const response = await fetch(url);
   if (!response.ok) throw new Explained("modelDownload", { status: response.status });
   const model = new Uint8Array(await response.arrayBuffer());
 
@@ -23,13 +28,13 @@ export async function loadDetector() {
   if (navigator.gpu && forced !== "wasm") {
     try {
       const session = await ort.InferenceSession.create(model, { executionProviders: ["webgpu"], logSeverityLevel: 3 });
-      return new Detector(ort, session, "webgpu");
+      return { ort, session, backend: "webgpu" };
     } catch (err) {
       console.warn("WebGPU unavailable, falling back to WebAssembly", err);
     }
   }
   const session = await ort.InferenceSession.create(model, { executionProviders: ["wasm"], logSeverityLevel: 3 });
-  return new Detector(ort, session, "wasm");
+  return { ort, session, backend: "wasm" };
 }
 
 export class Detector {
