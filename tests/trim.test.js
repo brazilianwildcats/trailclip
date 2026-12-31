@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { clipOn, elapsed, endAt, layOut, lengthOf, moved, roomFor, startAt } from "../js/trim.js";
+import { clipOn, elapsed, endAt, layOut, lengthOf, lightAt, moved, roomFor, startAt } from "../js/trim.js";
 
 test("a clip can be stretched by 10 s, inside its video and up to its neighbours", () => {
   assert.deepEqual(roomFor([{ start: 20, end: 30 }], 60), [{ from: 10, to: 40 }]);
@@ -53,4 +53,8 @@ test("all the footage is laid end to end, with a border between the videos", () 
   assert.deepEqual(borders, [0.3, 0.4]);
   assert.deepEqual([place(a, 0), place(a, 15), place(b, 5), place(c, 60)], [0, 0.15, 0.35, 1]);
   assert.deepEqual(layOut([a]).borders, []);
+});
+
+test("only the last half second goes dark", () => {
+  assert.deepEqual([60, 0.5, 0.25, 0, -0.01].map(lightAt), [1, 1, 0.5, 0, 0]);
 });

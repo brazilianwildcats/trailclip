@@ -379,7 +379,7 @@ async function makeFile() {
   show("progress", "working");
   setProgress("creating", 0);
   try {
-    joiner = await Joiner.create(clips[0].video, withAudio, { shape, caption: await captionLayer() });
+    joiner = await Joiner.create(clips[0].video, withAudio, { shape, caption: await captionLayer(), ending: total });
     for (const { video, start, end, crop, path, gain } of clips) {
       const before = joiner.length;
       await joiner.addSegment(video, start, end, {

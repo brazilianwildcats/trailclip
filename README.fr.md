@@ -94,7 +94,8 @@ Les mêmes images ont servi à régler le programme.
    couleurs de votre choix.
 9. Le fichier est fait à partir des vidéos d'origine au moment du téléchargement, assemblées dans
    l'ordre des noms de fichiers : 1080x1920, 1080x1350, 1080x1440 ou 1080x1080. « Comme l'original,
-   sans suivre l'animal » ne recadre rien.
+   sans suivre l'animal » ne recadre rien. Dans la dernière demi-seconde, l'image s'assombrit et
+   le son baisse jusqu'au silence.
 
 Les personnes et les véhicules sont écartés, sauf si « Garder aussi les personnes et les
 véhicules » est coché.

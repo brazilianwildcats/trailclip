@@ -94,7 +94,8 @@ Los mismos cuadros sirvieron para ajustar el programa.
    colores a tu gusto.
 9. El archivo se hace con los videos originales en el momento de descargarlo, unidos en el orden
    de sus nombres: 1080x1920, 1080x1350, 1080x1440 o 1080x1080. "Como el original, sin seguir al
-   animal" no recorta nada.
+   animal" no recorta nada. En el último medio segundo la imagen se oscurece y el sonido baja
+   hasta apagarse.
 
 Las personas y los vehículos se descartan, a menos que esté marcado "Mantener también personas
 y vehículos".

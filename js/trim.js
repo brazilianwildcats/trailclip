@@ -6,6 +6,7 @@
 
 const ROOM = 10; // seconds a clip can be made longer at either end
 const SHORTEST = 0.5;
+const FADE = 0.5; // seconds in which the finished video goes dark and quiet
 const HAIR = 0.02;
 
 const clamp = (v, low, high) => Math.max(low, Math.min(Math.max(low, high), v));
@@ -27,6 +28,10 @@ export function moved(clip, edge, t) {
 }
 
 export const lengthOf = (clips) => clips.reduce((sum, clip) => sum + clip.end - clip.start, 0);
+
+// How bright and how loud the finished video is, from 0 to 1, when that many
+// seconds of it are left.
+export const lightAt = (left) => clamp(left / FADE, 0, 1);
 
 // Where the kept part of a clip lies in the draft.
 export const startAt = (clip) => clip.at + clip.start - clip.from;

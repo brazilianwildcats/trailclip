@@ -95,7 +95,8 @@ denselben Bildern wurde das Programm auch eingestellt.
    nach Wahl.
 9. Die fertige Datei entsteht beim Herunterladen aus den Originalvideos, in der Reihenfolge der
    Dateinamen: 1080x1920, 1080x1350, 1080x1440 oder 1080x1080. "Wie das Original, folgt dem Tier
-   nicht" schneidet am Bild nichts ab.
+   nicht" schneidet am Bild nichts ab. In der letzten halben Sekunde wird das Bild dunkel und
+   der Ton leise.
 
 Menschen und Fahrzeuge fallen weg, außer "Auch Menschen und Fahrzeuge behalten" ist angekreuzt.
 

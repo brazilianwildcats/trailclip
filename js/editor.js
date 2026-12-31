@@ -5,7 +5,7 @@ import { ALL_FORMATS, BlobSource, CanvasSink, Input } from "../vendor/mediabunny
 import { cssFont, drawCaptions, drawTag, FONTS, nameOf } from "./caption.js";
 import { language, msg, onLanguage, say, stored, unsay } from "./i18n.js";
 import { isShort, safeArea } from "./safezone.js";
-import { clipOn, elapsed, endAt, layOut, lengthOf, moved, startAt } from "./trim.js";
+import { clipOn, elapsed, endAt, layOut, lengthOf, lightAt, moved, startAt } from "./trim.js";
 
 const $ = (id) => document.getElementById(id);
 const player = $("player"), overlay = $("caption"), track = $("track");
@@ -74,8 +74,16 @@ export async function captionLayer() {
 const clip = () => open.clips[open.index];
 const now = () => wanted ?? player.currentTime;
 
+// The end fades out as it will in the file, but only while it plays: whoever trims
+// or writes sees the picture as it is.
+function shine(light) {
+  $("fade").style.opacity = 1 - light;
+  player.volume = light;
+}
+
 // While something is dragged there are more jumps than the player can make.
 function seek(time) {
+  shine(1);
   if (player.readyState && !player.seeking) player.currentTime = time;
   else wanted = time;
   showHead();
@@ -103,8 +111,10 @@ function step() {
   if (!open) return;
   if (!player.paused && wanted === null) {
     const on = clipOn(open.clips, open.index, player.currentTime);
+    shine(lightAt(lengthOf(open.clips) - elapsed(open.clips, open.index, player.currentTime)));
     if (on === open.clips.length) {
       player.pause();
+      shine(0);
     } else if (on !== open.index) {
       select(on);
       if (Math.abs(startAt(clip()) - player.currentTime) > FRAME) player.currentTime = startAt(clip());
@@ -307,6 +317,7 @@ function usePlaces() {
 }
 
 function write() {
+  shine(1);
   const context = overlay.getContext("2d");
   context.clearRect(0, 0, overlay.width, overlay.height);
   const tag = { name: nameOf($("tag").value), color: $("tag-color").value, background: $("tag-background").value };

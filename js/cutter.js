@@ -10,9 +10,11 @@ import { isAvi, openAvi } from "./avi.js";
 import { positionAt } from "./follow.js";
 import { Explained, msg } from "./i18n.js";
 import { Booster, LoudnessMeter, gainFor, levelOf } from "./loudness.js";
+import { lightAt } from "./trim.js";
 
 const AUDIO_RATE = 48000;
 const AUDIO_CHANNELS = 2;
+const LONG_FRAME = 0.25; // seconds; a picture shown for longer fades as if it were this long
 const SLACK = 96; // frames, 2 ms; sources are no more exact than that about when a sample begins
 // The shapes a video can be cropped to. YouTube takes anything square or
 // taller as a Short; 4:5 and 3:4 are what the Instagram feed shows whole.
@@ -143,12 +145,14 @@ export class Joiner {
   #context = null; // of the canvas pictures are drawn on when frames are not used as they are
   #caption = null; // a picture laid over every frame
   #length = 0; // seconds written so far
+  #ending; // seconds after which the output is over, if it is to go dark and quiet by then
   #audioEnd = 0; // end of the audio written so far; never left behind #length
   #codecs; // of picture and sound, null for no sound
 
-  // caption: a canvas of the output's size, or null. draft: smaller and quicker
-  // to make, for watching on the page.
-  static async create(video, withAudio, { shape, caption = null, draft = false } = {}) {
+  // caption: a canvas of the output's size, or null. ending: how many seconds all
+  // segments will have together; the last moment of them fades out. draft: smaller
+  // and quicker to make, for watching on the page.
+  static async create(video, withAudio, { shape, caption = null, ending = Infinity, draft = false } = {}) {
     const { width, height } = draft ? draftSize(outputSize(video, shape)) : outputSize(video, shape);
     const format = new Mp4OutputFormat({ fastStart: "in-memory" });
 
@@ -160,8 +164,9 @@ export class Joiner {
     const joiner = new Joiner();
     joiner.#output = new Output({ format, target: new BufferTarget() });
     joiner.#caption = caption;
+    joiner.#ending = ending;
     joiner.#codecs = [videoCodec, audioCodec];
-    if (shape || caption) {
+    if (shape || caption || ending < Infinity) {
       joiner.#context = new OffscreenCanvas(width, height).getContext("2d", { alpha: false });
       joiner.#context.imageSmoothingQuality = "high";
     }
@@ -208,6 +213,12 @@ export class Joiner {
       sample.draw(context, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
     }
     if (this.#caption) context.drawImage(this.#caption, 0, 0);
+    const light = lightAt(this.#ending - timestamp - Math.min(duration, LONG_FRAME)); // so the last picture is black
+    if (light < 1) {
+      context.globalAlpha = 1 - light;
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.globalAlpha = 1;
+    }
     return new VideoSample(canvas, { timestamp, duration });
   }
 
@@ -282,6 +293,10 @@ export class Joiner {
   }
 
   async #addSound(data) {
+    const left = (this.#ending - this.#audioEnd) * AUDIO_RATE; // frames
+    if (lightAt((left - data.length / AUDIO_CHANNELS) / AUDIO_RATE) < 1) {
+      for (let i = 0; i < data.length; i++) data[i] *= lightAt((left - Math.floor(i / AUDIO_CHANNELS)) / AUDIO_RATE);
+    }
     const sample = new AudioSample({
       data, format: "f32", numberOfChannels: AUDIO_CHANNELS, sampleRate: AUDIO_RATE, timestamp: this.#audioEnd,
     });

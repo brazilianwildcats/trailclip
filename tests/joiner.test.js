@@ -43,9 +43,9 @@ function footage({ length = 20, rate, channels = 1, size = 1024 }) {
   };
 }
 
-async function join(parts) {
+async function join(parts, options) {
   asked.length = 0;
-  const joiner = await Joiner.create(parts[0].video, true);
+  const joiner = await Joiner.create(parts[0].video, true, options);
   for (const { video, start, end } of parts) await joiner.addSegment(video, start, end);
   const input = new Input({ source: new BlobSource(await joiner.finish()), formats: ALL_FORMATS });
   const sound = [];
@@ -96,4 +96,37 @@ test("there is a key frame at every cut and every two seconds", async () => {
   const video = footage({ rate: 8000 });
   await join([{ video, start: 0, end: 5 }, { video, start: 10, end: 12 }]);
   assert.deepEqual(asked.map((key, i) => key && i / 2).filter((t) => t !== false), [0, 2, 4, 5, 6]);
+});
+
+test("the last half second of the whole video goes dark and quiet, and nothing before it", async () => {
+  // A canvas that only remembers what was done on it: "picture", or how much a fill
+  // covered. Every picture begins with a fill, and one that goes dark ends with another.
+  const done = [];
+  globalThis.OffscreenCanvas = class {
+    constructor(width, height) { Object.assign(this, { width, height }); }
+    getContext() {
+      return { canvas: this, globalAlpha: 1, drawImage() {}, fillRect() { done.push(this.globalAlpha); } };
+    }
+  };
+  const video = footage({ rate: 48000, channels: 2 });
+  video.videoSamples = async function* (from, to) {
+    for (let t = from; t < to - 1e-6; t += 0.1) {
+      const sample = new VideoSample(new Uint8Array(64 * 64 * 4), { format: "RGBA", codedWidth: 64, codedHeight: 64, timestamp: t, duration: 0.1 });
+      sample.draw = () => done.push("picture");
+      yield sample;
+    }
+  };
+  try {
+    const sound = await join([{ video, start: 0, end: 2 }, { video, start: 5, end: 8 }], { ending: 5 });
+    const near = (value, wanted) => assert.ok(Math.abs(value - wanted) < 1e-3, `${value}, not ${wanted}`);
+    const dark = done.flatMap((what, i) => (what !== "picture" ? [] : done[i + 2] === "picture" || i + 1 === done.length ? 0 : done[i + 1]));
+    assert.equal(dark.length, 50);
+    dark.forEach((v, i) => near(v, Math.max(0, (i - 44) / 5)));
+    assert.equal(sound.length, 5 * 48000);
+    assert.ok(sound.slice(0, 4.5 * 48000).every((v) => Math.abs(v - 0.5) < 1e-3));
+    near(sound[4.75 * 48000], 0.25);
+    near(sound.at(-1), 0);
+  } finally {
+    delete globalThis.OffscreenCanvas;
+  }
 });

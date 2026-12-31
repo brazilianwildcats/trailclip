@@ -94,7 +94,8 @@ frames served to tune the program.
    in two colours of choice.
 9. The file is made from the original footage when it is downloaded, joined in
    file-name order: 1080x1920, 1080x1350, 1080x1440 or 1080x1080. "Original
-   shape" crops nothing.
+   shape" crops nothing. In the last half second the picture goes dark and the sound
+   quiet.
 
 People and vehicles are dropped unless "Also keep people and vehicles" is ticked.
 
