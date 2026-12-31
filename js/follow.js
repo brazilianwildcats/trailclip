@@ -11,6 +11,9 @@ const JUMP = 8; // most it can cost to go on somewhere else entirely
 const LOST = 2; // seconds out of sight after which coming back takes more than one frame
 const LOOKBACK = 32; // sighted frames considered as the previous one
 const STILL_WEIGHT = 0.4; // a box where nothing moved may well be a stump
+const PART = 0.5; // share of the best score that a box needs to count as more of the same animal...
+const SHARED = 0.35; // ...share of the narrower one's width that both must cover...
+const MORE = 0.15; // ...and how much wider, as a share, it has to make the animal
 
 // Moving the camera.
 const SLACK = 0.05; // the animal may wander this far from the target without the camera reacting...
@@ -19,6 +22,7 @@ const SMOOTHNESS = 8e-3; // against jerks
 const STILLNESS = 0.02; // against moving at all
 const EASING = 4; // rounds of averaging, so it also leaves the edge of the source gently
 const HEADING = 0.06; // movement within 4 s that counts as walking somewhere
+const LEAD = 0.25; // share of the picture kept between its edge and the front of an animal that fills it
 const ROUNDS = 25;
 
 const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
@@ -62,7 +66,7 @@ function stepCost(from, to) {
     + (gap > LOST ? 1.5 : 0);
 }
 
-// The detector reports the same animal several times over; keep the best box of each.
+// The detector reports the same animal several times over; keep one box of each.
 function strongest(boxes) {
   const kept = [];
   for (const box of [...boxes].sort((a, b) => b.score - a.score)) {
@@ -70,7 +74,22 @@ function strongest(boxes) {
     if (!same) kept.push(box);
     if (kept.length === 5) break;
   }
-  return kept;
+  return kept.map((box) => whole(box, boxes));
+}
+
+// Of a large animal close by, it may see the body in one box and the head with
+// some of the body in another. This is the box around all of it.
+function whole(box, boxes) {
+  let left = box.x - box.w / 2, right = box.x + box.w / 2;
+  for (const { x, w, score, moving } of [...boxes].sort((a, b) => b.score - a.score)) {
+    if (score < PART * box.score || (box.moving && !moving)) continue;
+    const from = x - w / 2, to = x + w / 2;
+    if (Math.min(to, right) - Math.max(from, left) <= SHARED * Math.min(w, right - left)) continue;
+    if (Math.max(left - from, 0) + Math.max(to - right, 0) < MORE * (right - left)) continue;
+    left = Math.min(left, from);
+    right = Math.max(right, to);
+  }
+  return { ...box, x: (left + right) / 2, w: right - left };
 }
 
 // Centre of the picture from `start` to `end` (seconds), moving like a slowly
@@ -85,7 +104,7 @@ export function cameraPath(track, start, end, cropWidth, left = 0) {
   const count = Math.max(4, Math.ceil((end - start) * POINTS_PER_SECOND - 1e-6) + 1);
   const times = Array.from({ length: count }, (_, i) => start + i / POINTS_PER_SECOND);
 
-  // Of an animal too big for the picture, show the end it is walking towards.
+  // Of an animal that fills the picture, show the end it is walking towards: the head.
   const headings = times.map((t) => between(track, t + 2, "x") - between(track, t - 2, "x"));
   let heading = Math.sign(headings.find((v) => Math.abs(v) > HEADING) ?? 0);
   const sides = headings.map((v) => (Math.abs(v) > HEADING ? (heading = Math.sign(v)) : heading));
@@ -94,8 +113,8 @@ export function cameraPath(track, start, end, cropWidth, left = 0) {
     let side = 0;
     for (let k = i - reach; k <= i + reach; k++) side += sides[clamp(k, 0, count - 1)];
     side /= 2 * reach + 1;
-    const overhang = Math.max(0, between(track, t, "w") - 0.9 * cropWidth);
-    return clamp(between(track, t, "x") + (side * overhang) / 2, lowest, highest);
+    const ahead = Math.max(0, between(track, t, "w") / 2 - (0.5 - LEAD) * cropWidth);
+    return clamp(between(track, t, "x") + side * ahead, lowest, highest);
   });
 
   // Least squares on "stay near the target", "third differences are small" and

@@ -30,7 +30,8 @@ browser's language, or in the one last picked at the top of the page.
    and merged when less than 4 s apart.
 6. In each range the boxes that add up best as one animal are picked, and the
    cropped picture follows them like a slowly panned camera: it rests while the
-   animal only shifts about. The camera's date and temperature bar is found
+   animal only shifts about. Of an animal that fills the picture, the end it walks
+   towards is kept in it, which is where the head is. The camera's date and temperature bar is found
    in each video and left out: a plain band with writing, or white letters
    straight on the picture. Otherwise the full height is used.
 7. The sound of each video is made louder where it is quiet: one fixed gain of up

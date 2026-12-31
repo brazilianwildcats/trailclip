@@ -71,6 +71,25 @@ test("of an animal wider than the picture, the end it walks towards is shown", (
   assert.ok(positionAt(cameraPath(track, 0, 8, CROP), 4) > 0.6);
 });
 
+test("the head of an animal that fills the picture stays clear of its edge", () => {
+  for (const way of [1, -1]) {
+    const middle = (t) => 0.5 + way * (0.04 * t - 0.16), wide = 0.4;
+    const path = cameraPath(trackAnimal(sightings(8, (t) => [box(middle(t), { w: wide })])), 0, 8, CROP);
+    for (let t = 1; t < 7; t += 0.25) {
+      const room = CROP / 2 - way * (middle(t) + (way * wide) / 2 - positionAt(path, t));
+      assert.ok(room > 0.05 * CROP, `only ${room} left at ${t}s`);
+    }
+  }
+});
+
+test("an animal seen in two parts is followed as a whole", () => {
+  const parts = [{ ...box(0.58, { w: 0.44 }), score: 0.6 }, { ...box(0.46, { w: 0.46 }), score: 0.4 }];
+  const [{ x, w }] = trackAnimal([{ t: 0, boxes: parts }]);
+  assert.ok(Math.abs(x - w / 2 - 0.23) < 1e-9 && Math.abs(x + w / 2 - 0.8) < 1e-9);
+  const [beside] = trackAnimal([{ t: 0, boxes: [box(0.3, { w: 0.2 }), box(0.48, { w: 0.2, score: 0.7 })] }]);
+  assert.ok(Math.abs(beside.w - 0.2) < 1e-9); // another animal next to it
+});
+
 test("nothing to follow, or a source that is already upright, gives a centred picture", () => {
   assert.equal(positionAt(cameraPath([], 0, 5, CROP), 3), 0.5);
   assert.equal(positionAt(cameraPath([{ t: 1, x: 0.2, w: 0.1 }], 0, 5, 1), 3), 0.5);
