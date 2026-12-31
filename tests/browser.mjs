@@ -79,7 +79,7 @@ try {
 
     await page.focus("#cut-end");
     for (let i = 0; i < 2; i++) await page.keyboard.press("PageDown"); // a second each
-    await page.fill("#text", "Ringtail");
+    await page.locator("[name=words]").first().fill("Ringtail");
     assert.equal(await page.isVisible("#file-ready"), false); // the first file is out of date
     const shorter = await download();
     assert.ok(Math.abs(file.duration - 2 - shorter.duration) < 0.1, `${file.duration}s became ${shorter.duration}s`);
@@ -140,7 +140,8 @@ try {
     await page.setInputFiles("#picker", footage("avi-empty.avi"));
     await page.click("#go");
     assert.equal((await finished()).state, "empty");
-    await page.click("#again-empty");
+    await page.click("#back-empty"); // the videos are still there
+    while (await page.isVisible("#chosen button")) await page.click("#chosen button");
   });
 
   await step("footage with no animal produces no video", async () => {
@@ -149,7 +150,8 @@ try {
     await page.click("#go");
     const result = await finished();
     assert.equal(result.state, "empty", result.detail || result.summary);
-    await page.click("#again-empty");
+    await page.click("#back-empty"); // the videos are still there
+    while (await page.isVisible("#chosen button")) await page.click("#chosen button");
   });
 
   await step("only unreadable files gives a clear error", async () => {

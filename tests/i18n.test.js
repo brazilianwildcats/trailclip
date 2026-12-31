@@ -24,7 +24,7 @@ test("the page uses texts that exist, and its English is the same", () => {
   const html = read("index.html");
   const texts = [...html.matchAll(/data-i18n="(\w+)"[^>]*>([^<]*)</g)];
   const attributes = [...html.matchAll(/data-i18n-\w+="(\w+)" [\w-]+="([^"]*)"/g)];
-  assert.ok(texts.length > 20 && attributes.length === 3);
+  assert.ok(texts.length > 20 && attributes.length === 6);
   for (const [, key, english] of [...texts, ...attributes]) assert.equal(english, TEXTS.en[key], key);
 });
 

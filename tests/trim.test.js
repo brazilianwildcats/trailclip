@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { clipOn, elapsed, endAt, lengthOf, moved, roomFor, startAt } from "../js/trim.js";
+import { clipOn, elapsed, endAt, layOut, lengthOf, moved, roomFor, startAt } from "../js/trim.js";
 
 test("a clip can be stretched by 10 s, inside its video and up to its neighbours", () => {
   assert.deepEqual(roomFor([{ start: 20, end: 30 }], 60), [{ from: 10, to: 40 }]);
@@ -45,4 +45,12 @@ test("playing goes from clip to clip, and time counts only what is kept", () => 
   assert.equal(elapsed(clips, 0, 12), 2);
   assert.equal(elapsed(clips, 1, 34), 11);
   assert.equal(elapsed(clips, 1, 41), 15);
+});
+
+test("all the footage is laid end to end, with a border between the videos", () => {
+  const [a, b, c] = [{ duration: 30 }, { duration: 10 }, { duration: 60 }];
+  const { place, borders } = layOut([a, b, c]);
+  assert.deepEqual(borders, [0.3, 0.4]);
+  assert.deepEqual([place(a, 0), place(a, 15), place(b, 5), place(c, 60)], [0, 0.15, 0.35, 1]);
+  assert.deepEqual(layOut([a]).borders, []);
 });

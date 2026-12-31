@@ -18,6 +18,12 @@ const SMALLEST = 0.02; // of the picture's shorter side
 const LINE = 1.2; // line height, in letter sizes
 const OUTLINE = 0.16; // likewise
 const MARGIN = 0.1; // around the letters, likewise
+const GAP = 0.02; // between two texts, of the picture's height
+const TAG_GAP = 0.004; // below the name in the corner; letters have some room above them already
+// The name in the corner: letter size, of the picture's shorter side; height of
+// what is behind it and room at both ends, in letter sizes.
+const TAG = { font: "montserrat", size: 0.046, height: 1.8, ends: 0.65 };
+const LONGEST_NAME = 30; // letters, on Instagram and YouTube alike
 
 export const cssFont = (font, pixels) => `${FONTS[font].weight} ${pixels}px "${FONTS[font].family}", ${FALLBACK}`;
 
@@ -63,16 +69,17 @@ export function inside(at, length, room) {
 
 // place: "top" or "bottom" of the part that Shorts and Reels leave free, or
 // "free", which is x, y: centre of the text, as fractions of the picture. size:
-// of its shorter side; letters get smaller where the text would not fit.
-// Returns where the text is, { x, y, width, height } as fractions, or null if
+// of its shorter side; letters get smaller where the text would not fit. area,
+// tallest: the free part and how much of its height may be used. Returns where the text is, { x, y, width, height } as fractions, or null if
 // there is none.
-export function drawCaption(context, { text, font = "montserrat", size, place = "free", x = 0.5, y = 0.5 }) {
+export function drawCaption(context, { text, font = "montserrat", size, place = "free", x = 0.5, y = 0.5, area = safeArea(context.canvas), tallest = area.bottom - area.top }) {
   if (!text.trim()) return null;
   const { width, height } = context.canvas, shorter = Math.min(width, height);
-  const area = place === "free" ? null : safeArea({ width, height });
-  // The text is centred on the picture, so both sides give way equally.
-  const widest = area ? 2 * Math.min(0.5 - area.left, area.right - 0.5) * width : WIDEST * width;
-  const tallest = area ? (area.bottom - area.top) * height : height;
+  const free = place === "free";
+  // The text is centred on the picture, so both sides give way equally: more so
+  // beside the buttons, which a long text at the top may reach down to.
+  let beside = place === "bottom";
+  const highest = free ? height : tallest * height;
 
   context.save();
   context.textAlign = "center";
@@ -84,6 +91,8 @@ export function drawCaption(context, { text, font = "montserrat", size, place = 
   };
   let letter = size * FONTS[font].scale * shorter, lines, above, boxWidth, boxHeight;
   for (;; letter *= 0.95) {
+    const right = beside ? area.buttons.left : area.right;
+    const widest = free ? WIDEST * width : 2 * Math.min(0.5 - area.left, right - 0.5) * width;
     context.font = cssFont(font, letter);
     const fits = (line) => lengthOf(line) + 2 * MARGIN * letter <= widest;
     lines = wrap(text, fits);
@@ -92,9 +101,14 @@ export function drawCaption(context, { text, font = "montserrat", size, place = 
     const below = Math.max(...["Çgj", lines.at(-1)].map((line) => context.measureText(line).actualBoundingBoxDescent));
     boxWidth = Math.max(...lines.map(lengthOf)) + 2 * MARGIN * letter;
     boxHeight = above + (lines.length - 1) * LINE * letter + below + 2 * MARGIN * letter;
-    if (letter <= SMALLEST * shorter || (boxHeight <= tallest && pieces(text).every(fits))) break;
+    if (place === "top" && !beside && area.top * height + boxHeight > area.buttons.top * height) {
+      beside = true;
+      letter /= 0.95; // once more, at this size
+      continue;
+    }
+    if (letter <= SMALLEST * shorter || (boxHeight <= highest && pieces(text).every(fits))) break;
   }
-  const across = area ? width / 2 : inside(x * width, boxWidth, width);
+  const across = free ? inside(x * width, boxWidth, width) : width / 2;
   const middle = place === "top" ? area.top * height + boxHeight / 2
     : place === "bottom" ? area.bottom * height - boxHeight / 2
     : inside(y * height, boxHeight, height);
@@ -113,4 +127,62 @@ export function drawCaption(context, { text, font = "montserrat", size, place = 
   each((line, at, top) => context.fillText(line, at, top));
   context.restore();
   return { x: across / width, y: middle / height, width: boxWidth / width, height: boxHeight / height };
+}
+
+// The name of a channel or profile, from what somebody typed or pasted: "name",
+// "@name" or its address.
+export function nameOf(typed) {
+  const address = /^(https?:\/\/)?([\w-]+\.)*(instagram|youtube|tiktok|facebook)\.com\/((c|user|channel)\/)?/i;
+  return typed.trim().replace(address, "").split(/[/?#]/)[0].replace(/[@\s]/g, "").slice(0, LONGEST_NAME);
+}
+
+// Draws "@name" on a rounded background, always in the top left corner of the
+// part that Shorts and Reels leave free and always equally large; only a name
+// too long for that part gets smaller. Returns where it is, or null.
+export function drawTag(context, { name, color, background }, area = safeArea(context.canvas)) {
+  if (!name) return null;
+  const { width, height } = context.canvas, text = "@" + name;
+  let letter = TAG.size * Math.min(width, height);
+  const lengthAt = (letter) => {
+    context.font = cssFont(TAG.font, letter);
+    return context.measureText(text).width + 2 * TAG.ends * letter;
+  };
+  context.save();
+  letter *= Math.min(1, ((area.right - area.left) * width) / lengthAt(letter));
+  const boxWidth = lengthAt(letter), boxHeight = TAG.height * letter;
+  const left = area.left * width, top = area.top * height;
+  context.shadowColor = "rgba(0, 0, 0, 0.45)";
+  context.shadowBlur = 0.3 * letter;
+  context.fillStyle = background;
+  context.beginPath();
+  context.roundRect(left, top, boxWidth, boxHeight, boxHeight / 2);
+  context.fill();
+  context.shadowColor = "transparent";
+  context.fillStyle = color;
+  context.textAlign = "left";
+  context.textBaseline = "alphabetic";
+  context.fillText(text, left + TAG.ends * letter, top + boxHeight / 2 + 0.32 * letter);
+  context.restore();
+  return { x: (left + boxWidth / 2) / width, y: (top + boxHeight / 2) / height, width: boxWidth / width, height: boxHeight / height };
+}
+
+// Draws several texts and returns where each is. Those at the top and bottom
+// never touch: they share the free area equally, and of two at the same place
+// the first stands above the second. tag: where drawTag() put something, which
+// they leave free; whole: the part of the picture for all of them.
+export function drawCaptions(context, texts, tag = null, whole = safeArea(context.canvas)) {
+  const area = { ...whole };
+  if (tag) area.top = tag.y + tag.height / 2 + TAG_GAP;
+  const at = (place) => texts.filter((text) => text.place === place && text.text.trim());
+  const top = at("top"), bottom = at("bottom").reverse(), count = top.length + bottom.length;
+  const tallest = (area.bottom - area.top - (count - 1) * GAP) / count;
+  const boxes = new Map();
+  for (const text of [...top, ...bottom]) {
+    const box = drawCaption(context, { ...text, area, tallest });
+    boxes.set(text, box);
+    if (text.place === "top") area.top = box.y + box.height / 2 + GAP;
+    else area.bottom = box.y - box.height / 2 - GAP;
+  }
+  for (const text of at("free")) boxes.set(text, drawCaption(context, text));
+  return texts.map((text) => boxes.get(text) ?? null);
 }

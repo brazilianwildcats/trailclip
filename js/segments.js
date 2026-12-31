@@ -6,8 +6,8 @@
 // Ranges closer than mergeGap are joined; ranges under minLength are dropped.
 export function buildSegments(hits, duration, {
   sampleInterval = 0.25,
-  padBefore = 2,
-  padAfter = 3,
+  padBefore = 1,
+  padAfter = 2,
   mergeGap = 4,
   minLength = 1,
 } = {}) {

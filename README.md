@@ -26,7 +26,7 @@ browser's language, or in the one last picked at the top of the page.
 4. A sighting whose box had motion inside it in the last 3 s needs only a weak
    score (blurred, distant animals score low); one where nothing moved needs a
    strong score, because stumps and branch stubs look like animals for minutes.
-5. Sightings become time ranges, padded (2 s before, 3 s after by default)
+5. Sightings become time ranges, padded (1 s before, 2 s after by default)
    and merged when less than 4 s apart.
 6. In each range the boxes that add up best as one animal are picked, and the
    cropped picture follows them like a slowly panned camera: it rests while the
@@ -37,12 +37,15 @@ browser's language, or in the one last picked at the top of the page.
    to 35 dB, aiming at -30 LUFS, with a low cut at 50 Hz and a limiter at
    -1.5 dBFS. No compression, and loud videos are not turned down.
 8. A small draft is made, with up to 10 s of room around every range. On the page
-   the beginning and end of each clip can be moved within that room, and a text
-   can be written in one of six fonts. At the top or bottom it stays clear of what
-   Shorts and Reels lay over a video on a phone, by the measures that
-   [YouTube](https://support.google.com/google-ads/answer/9128498) and
-   [Meta](https://www.facebook.com/business/ads-guide/update/image/instagram-reels)
-   publish for ads; it can also be dragged anywhere.
+   the beginning and end of each clip can be moved within that room, and two
+   texts can be written, each in one of six fonts. At the top or bottom they stay
+   clear of what Shorts and Reels lay over an ordinary video on a tall phone, as
+   [measured in the apps](https://merginit.com/tools/safe-zone-checker) in November
+   2026. YouTube and Meta publish such numbers for ads only, which cover more at the
+   bottom. Whoever posts on only one of the two can say so and gets that one's
+   measures. Each text can also be dragged anywhere. The name of a channel or profile
+   goes to the top left corner of that free part, as "@name" on a rounded background
+   in two colours of choice.
 9. The file is made from the original footage when it is downloaded, joined in
    file-name order: 1080x1920, 1080x1350, 1080x1440 or 1080x1080. "Original
    shape" crops nothing.
@@ -57,7 +60,7 @@ People and vehicles are dropped unless "Also keep people and vehicles" is ticked
   is skipped with a message; convert those to MP4 first.
 - **Date and temperature bar:** white letters over a very bright picture (water,
   sky) can be missed, and so can a bar at the top. For letters at the bottom,
-  choose "Always cut off the bottom of the picture".
+  choose "Always cut off the bottom".
 - **Browser:** a current Chrome, Edge or Safari. Without WebGPU, detection
   falls back to WebAssembly: same accuracy, several times slower.
 - **Size:** the finished video is built in memory, so very long results
@@ -76,11 +79,15 @@ npm test              # everything that does not need a browser
 npm run test:browser  # end to end in Chrome; needs clips in tests/footage/
 ```
 
+After a change to `js/`, `vendor/` or `style.css`, run `node tools/version.mjs`: it puts
+a new version on their addresses in `index.html`, so that no browser mixes old files
+with new ones. A test fails if that was forgotten.
+
 `tools/export_model.py` rebuilds the ONNX model from the published weights.
 
 | Path | What |
 | --- | --- |
-| `js/app.js` | page logic |
+| `js/app.js`, `js/thumbs.js` | page logic, and the pictures of the chosen videos |
 | `js/scan.js`, `js/motion.js`, `js/detector.js` | finding the animals |
 | `js/segments.js` | sightings to time ranges |
 | `js/follow.js` | which animal to follow, and the camera path |

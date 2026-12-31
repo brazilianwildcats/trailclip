@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { drawCaption, FONTS, inside, wrap } from "../js/caption.js";
+import { drawCaption, drawCaptions, drawTag, FONTS, inside, nameOf, wrap } from "../js/caption.js";
 import { safeArea } from "../js/safezone.js";
 
 const upTo = (n) => (line) => line.length <= n;
@@ -34,7 +34,7 @@ test("the text stays inside the picture", () => {
 function canvas(width, height) {
   const drawn = [];
   const context = {
-    canvas: { width, height }, drawn, save() {}, restore() {}, strokeText() {},
+    canvas: { width, height }, drawn, save() {}, restore() {}, strokeText() {}, beginPath() {}, roundRect() {}, fill() {},
     letter: () => parseFloat(context.font.split(" ")[1]),
     measureText: (line) => {
       const letter = context.letter(), half = (line.length * letter) / 4;
@@ -77,10 +77,62 @@ test("at the top and bottom the text stays in the free area, however long and la
           assert.equal(box.x, 0.5);
           assert.ok(box.x - box.width / 2 >= area.left && box.x + box.width / 2 <= area.right, `${width}x${height} ${size} ${text}`);
           assert.ok(box.y - box.height / 2 > area.top - 1e-9 && box.y + box.height / 2 < area.bottom + 1e-9);
+          const beside = box.y + box.height / 2 > area.buttons.top + 1e-9;
+          assert.ok(!beside || box.x + box.width / 2 <= area.buttons.left + 1e-9, "not under the buttons");
         }
       }
     }
   }
+});
+
+test("two texts at the top or bottom never touch, and the first stands above the second", () => {
+  const long = "um texto bem comprido ".repeat(13);
+  for (const [width, height] of [[1080, 1920], [1080, 1080], [1920, 1080]]) {
+    const area = safeArea({ width, height });
+    for (const places of [["top", "top"], ["bottom", "bottom"], ["top", "bottom"]]) {
+      for (const words of [["Puma", "Onça"], [long, "Onça"], [long, long]]) {
+        const [a, b] = drawCaptions(canvas(width, height), words.map((text, i) => ({ text, size: 0.18, place: places[i] })));
+        assert.ok(a.y + a.height / 2 < b.y - b.height / 2, `${width}x${height} ${places}`);
+        assert.ok(a.y - a.height / 2 > area.top - 1e-9 && b.y + b.height / 2 < area.bottom + 1e-9);
+      }
+    }
+  }
+});
+
+test("a text alone has the whole free area, and a free one is where it was put", () => {
+  const one = { text: "um texto bem comprido ".repeat(13), size: 0.08, place: "top" };
+  const alone = drawCaption(canvas(1080, 1920), one);
+  assert.deepEqual(drawCaptions(canvas(1080, 1920), [one, { text: " ", size: 0.08, place: "bottom" }]), [alone, null]);
+  const [first, second] = drawCaptions(canvas(1080, 1920), [{ text: "Puma", size: 0.08, place: "free", x: 0.5, y: 0.9 }, one]);
+  assert.deepEqual([first.x, first.y], [0.5, 0.9]);
+  assert.deepEqual(second, alone);
+});
+
+test("the name is found in whatever was typed or pasted", () => {
+  for (const typed of ["trilha.sp", "@trilha.sp", " @ trilha.sp ", "https://www.instagram.com/trilha.sp/", "instagram.com/trilha.sp?igsh=x", "https://www.youtube.com/@trilha.sp/videos", "youtube.com/c/trilha.sp"]) {
+    assert.equal(nameOf(typed), "trilha.sp", typed);
+  }
+  assert.equal(nameOf("Bichos da Mata"), "BichosdaMata");
+  assert.equal(nameOf(" @ "), "");
+  assert.equal(nameOf("a".repeat(50)).length, 30);
+});
+
+test("the name keeps its place and size, and the texts keep clear of it", () => {
+  const colors = { color: "#000", background: "#fff" };
+  for (const [width, height] of [[1080, 1920], [1080, 1350], [1080, 1440], [1080, 1080], [1920, 1080]]) {
+    const area = safeArea({ width, height });
+    const [short, other, long] = ["puma", "onca", "a".repeat(30)].map((name) => drawTag(canvas(width, height), { name, ...colors }));
+    assert.deepEqual(short, other);
+    for (const box of [short, long]) {
+      assert.ok(Math.abs(box.x - box.width / 2 - area.left) < 1e-9 && Math.abs(box.y - box.height / 2 - area.top) < 1e-9);
+      assert.ok(box.x + box.width / 2 < area.right + 1e-9, `${width}x${height}`);
+    }
+    const texts = ["top", "top"].map((place) => ({ text: "um texto bem comprido ".repeat(13), size: 0.18, place }));
+    const [first, second] = drawCaptions(canvas(width, height), texts, short);
+    assert.ok(first.y - first.height / 2 > short.y + short.height / 2);
+    assert.ok(second.y + second.height / 2 < area.bottom + 1e-9);
+  }
+  assert.equal(drawTag(canvas(1080, 1920), { name: "", ...colors }), null);
 });
 
 test("a word is made smaller before it is broken", () => {

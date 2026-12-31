@@ -22,31 +22,34 @@ export async function isAvi(file) {
   return b.length === 12 && fourcc(b, 0) === "RIFF" && fourcc(b, 8) === "AVI ";
 }
 
-// Reads byte ranges of a file through one cached window.
+// Reads byte ranges of a file through a window that is kept. There is only one
+// for all files, which stay open by the hundred but are read one after another.
+let kept = { file: null, start: 0, buffer: new Uint8Array(0) };
+
 class Reader {
   #file;
-  #start = 0;
-  #buffer = new Uint8Array(0);
   constructor(file) { this.#file = file; }
 
   async bytes(at, length) {
-    if (at < this.#start || at + length > this.#start + this.#buffer.length) {
-      const buffer = new Uint8Array(await this.#file.slice(at, at + Math.max(length, WINDOW)).arrayBuffer());
-      this.#start = at; // set together after the await: video and audio read concurrently
-      this.#buffer = buffer;
+    let { file, start, buffer } = kept;
+    if (file !== this.#file || at < start || at + length > start + buffer.length) {
+      start = at;
+      buffer = new Uint8Array(await this.#file.slice(at, at + Math.max(length, WINDOW)).arrayBuffer());
+      kept = { file: this.#file, start, buffer };
     }
-    return this.#buffer.subarray(at - this.#start, at - this.#start + length);
+    return buffer.subarray(at - start, at - start + length);
   }
 }
 
 // Walk the RIFF tree once: stream headers, plus where every frame and sound
 // chunk sits. Walking the data instead of trusting idx1 also copes with files
 // a camera never finished writing, and with OpenDML (AVIX) files over 1 GB.
-async function readStructure(reader, size) {
-  let headers = null;
+// It stops once a stream has `most` chunks.
+async function readStructure(reader, size, most) {
+  let headers = null, enough = false;
   const chunks = {}; // stream number -> [{ at, length }]
   async function walk(from, to, inMovi) {
-    for (let at = from; at + 8 <= to;) {
+    for (let at = from; at + 8 <= to && !enough;) {
       const head = await reader.bytes(at, 12);
       const id = fourcc(head, 0);
       const length = u32(head, 4);
@@ -56,7 +59,8 @@ async function readStructure(reader, size) {
         else await walk(at + 12, Math.min(to, at + 8 + length), inMovi || kind === "movi");
       } else if (inMovi && /^\d\d(dc|db|wb)$/.test(id)) {
         if (at + 8 + length > size) break; // cut-off last chunk
-        (chunks[Number(id.slice(0, 2))] ??= []).push({ at: at + 8, length });
+        const stream = chunks[Number(id.slice(0, 2))] ??= [];
+        enough = stream.push({ at: at + 8, length }) >= most;
       }
       at += 8 + length + (length & 1);
     }
@@ -154,9 +158,10 @@ function audioCodec(format) {
   return null;
 }
 
-export async function openAvi(file) {
+// most: how many frames to look at; fewer than all of them only show the start.
+export async function openAvi(file, most = Infinity) {
   const reader = new Reader(file);
-  const { streams, microSecPerFrame } = await readStructure(reader, file.size);
+  const { streams, microSecPerFrame } = await readStructure(reader, file.size, most);
 
   const video = streams.find((s) => s.type === "vids");
   if (!video?.format) throw new Explained("noVideo");

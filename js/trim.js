@@ -41,3 +41,18 @@ export function elapsed(clips, index, time) {
 // The clip that should be on at `time`: this one, or the next once it is over.
 // One past the last clip means that the video has ended.
 export const clipOn = (clips, index, time) => (time < endAt(clips[index]) - HAIR ? index : index + 1);
+
+// All the footage laid end to end, from 0 to 1. place(video, t) is where a
+// moment of a video lies on it; borders are where one video follows another.
+export function layOut(videos) {
+  const starts = new Map();
+  let total = 0;
+  for (const video of videos) {
+    starts.set(video, total);
+    total += video.duration;
+  }
+  return {
+    place: (video, t) => (starts.get(video) + t) / total,
+    borders: [...starts.values()].slice(1).map((start) => start / total),
+  };
+}

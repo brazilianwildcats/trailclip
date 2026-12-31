@@ -46,6 +46,14 @@ export function say(element, message, property = "textContent") {
   element[property] = translate(message);
 }
 
+// The element's property is no longer a message, but what somebody typed.
+export function unsay(element, property) {
+  delete said.get(element)?.[property];
+}
+
+const listeners = [];
+export const onLanguage = (listener) => listeners.push(listener); // called after every change
+
 function useLanguage(code) {
   current = code;
   document.documentElement.lang = code;
@@ -53,11 +61,12 @@ function useLanguage(code) {
     if (!element.isConnected) said.delete(element);
     else for (const [property, message] of Object.entries(messages)) element[property] = translate(message);
   }
+  for (const listener of listeners) listener();
 }
 
-// Private windows and strict settings may refuse storage; then the choice
-// simply lasts as long as the page.
-function stored(action) {
+// What is remembered in this browser until the next visit. Private windows and
+// strict settings may refuse it; then it simply lasts as long as the page.
+export function stored(action) {
   try {
     return action(localStorage);
   } catch {

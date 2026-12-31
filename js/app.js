@@ -1,4 +1,4 @@
-import { Joiner, SHAPES, cropTo, openVideo, outputSize, soundGain } from "./cutter.js";
+import { Joiner, SHAPES, cropTo, openVideo, outputSize, soundGain, videoCodecFor } from "./cutter.js";
 import { loadDetector } from "./detector.js";
 import { captionLayer, closeEditor, openEditor, pauseEditor } from "./editor.js";
 import { cameraPath, trackAnimal } from "./follow.js";
@@ -6,6 +6,7 @@ import { explain, language, msg, say, startLanguage, translate } from "./i18n.js
 import { SAMPLE_INTERVAL, scanSettings, scanVideo } from "./scan.js";
 import { buildSegments } from "./segments.js";
 import { FIXED_STRIP, NO_STRIP, findStrip } from "./strip.js";
+import { thumbnail } from "./thumbs.js";
 import { lengthOf, roomFor } from "./trim.js";
 
 const $ = (id) => document.getElementById(id);
@@ -30,6 +31,8 @@ class NothingReadable extends Error {
 function show(name, state) {
   for (const [key, el] of Object.entries(views)) el.hidden = key !== name;
   document.body.dataset.state = state;
+  // Whoever uses the keyboard or a screen reader goes on from here.
+  [...views[name].querySelectorAll("h2, #ask")].find((element) => element.offsetParent)?.focus({ preventScroll: true });
 }
 
 function span(seconds) {
@@ -51,23 +54,35 @@ const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true
 
 // ---- choosing files -------------------------------------------------------
 
+const VIDEO = /\.(mp4|m4v|mov|avi|mkv|webm|mts|m2ts|ts|3gp|mpe?g|wmv|asf)$/i;
+const isVideo = ({ name, type }) => type.startsWith("video/") || VIDEO.test(name);
+
 function addFiles(list) {
-  for (const file of list) {
+  const files = [...list].filter(({ name }) => !name.startsWith(".")); // those hide what a Mac notes down
+  const videos = files.filter(isVideo);
+  for (const file of videos) {
     if (!chosen.some((f) => f.name === file.name && f.size === file.size)) chosen.push(file);
   }
   chosen.sort(byName);
-  startError("");
+  startError(videos.length < files.length ? msg("leftOut", { count: files.length - videos.length }) : "");
   renderChosen();
+  if (videos.length && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    $("tick").animate({ transform: ["scale(0.3)", "scale(1.25)", "scale(1)"] }, { duration: 350, easing: "ease-out" });
+  }
 }
 
 function renderChosen() {
-  const list = $("chosen");
+  const list = $("chosen"), count = chosen.length;
+  $("drop").classList.toggle("filled", count > 0);
+  say($("got"), count ? msg(count === 1 ? "videosOne" : "videosOther", { count }) : "");
+  say($("got-size"), count ? bytes(chosen.reduce((sum, file) => sum + file.size, 0)) : "");
+  say($("next-step"), count ? msg("nextStep", { button: msg("go") }) : "");
   list.replaceChildren();
   chosen.forEach((file, i) => {
     const li = document.createElement("li");
     const name = document.createElement("span");
     name.className = "name";
-    name.textContent = file.name;
+    name.textContent = name.title = file.name;
     const size = document.createElement("span");
     size.className = "size";
     say(size, bytes(file.size));
@@ -76,10 +91,10 @@ function renderChosen() {
     remove.textContent = "×";
     say(remove, msg("removeFile", { name: file.name }), "ariaLabel");
     remove.onclick = () => { chosen.splice(i, 1); renderChosen(); };
-    li.append(name, size, remove);
+    li.append(thumbnail(file, () => !run && chosen.includes(file)), name, size, remove);
     list.append(li);
   });
-  $("go").disabled = chosen.length === 0;
+  $("go").disabled = count === 0;
 }
 
 function startError(message) {
@@ -87,19 +102,34 @@ function startError(message) {
   $("start-error").hidden = !message;
 }
 
-const drop = $("drop");
 $("picker").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; };
-drop.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("picker").click(); } };
-for (const type of ["dragenter", "dragover"]) {
-  drop.addEventListener(type, (e) => { e.preventDefault(); drop.classList.add("over"); });
+$("ask").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("picker").click(); } };
+
+// Files can be dropped anywhere on the start page. Anywhere else the browser is
+// still kept from leaving the page to show them.
+const canDrop = (e) => !views.start.hidden && e.dataTransfer.types.includes("Files");
+window.addEventListener("dragover", (e) => { e.preventDefault(); $("drop").classList.toggle("over", canDrop(e)); });
+window.addEventListener("dragleave", (e) => { if (!e.relatedTarget) $("drop").classList.remove("over"); });
+window.addEventListener("drop", (e) => {
+  e.preventDefault();
+  $("drop").classList.remove("over");
+  if (!canDrop(e)) return;
+  const items = [...e.dataTransfer.items].filter(({ kind }) => kind === "file");
+  const dropped = items.map((item) => item.webkitGetAsEntry?.() ?? item.getAsFile());
+  Promise.all(dropped.map(filesIn)).then((lists) => addFiles(lists.flat()), (err) => startError(explain(err)));
+});
+
+// The files in what was dropped, which may be a folder of a memory card.
+async function filesIn(entry) {
+  if (entry instanceof File) return [entry];
+  if (entry.isFile) return [await new Promise((resolve, reject) => entry.file(resolve, reject))];
+  const reader = entry.createReader(), files = [];
+  for (;;) {
+    const some = await new Promise((resolve, reject) => reader.readEntries(resolve, reject)); // a part at a time
+    if (!some.length) return files;
+    for (const one of some) files.push(...(await filesIn(one)));
+  }
 }
-for (const type of ["dragleave", "drop"]) {
-  drop.addEventListener(type, (e) => { e.preventDefault(); drop.classList.remove("over"); });
-}
-drop.addEventListener("drop", (e) => addFiles(e.dataTransfer.files));
-// A file dropped beside the drop zone should not navigate away from the page.
-window.addEventListener("dragover", (e) => e.preventDefault());
-window.addEventListener("drop", (e) => e.preventDefault());
 
 $("shape").onchange = () => { $("strip").disabled = !SHAPES[$("shape").value]; };
 $("shape").onchange(); // a reloaded page may come back with another choice
@@ -158,11 +188,13 @@ async function process(files) {
     const padAfter = Number($("pad-after").value) || 0;
     const shapeName = $("shape").value;
     const shape = SHAPES[shapeName]; // none for the shape of the original
+    await videoCodecFor(outputSize(videos[0], shape)); // or all the looking would be for nothing
     const stripChoice = $("strip").value;
     const withAudio = videos.some((v) => v.audioSamples);
     const total = videos.reduce((sum, v) => sum + v.duration, 0);
     const clips = [];
     let done = 0; // seconds of source footage fully handled
+    let failed = 0; // videos
 
     for (const [i, video] of videos.entries()) {
       const label = videos.length > 1 ? msg("fileOf", { name: video.name, number: i + 1, count: videos.length }) : video.name;
@@ -170,47 +202,58 @@ async function process(files) {
         ? msg("foundSoFar", { clips: clipCount(clips.length), length: span(lengthOf(clips)) })
         : "";
 
-      const hits = await scanVideo(video, detector, settings, {
-        isCancelled,
-        onProgress: (f) => setProgress("looking", (100 * (done + video.duration * SCAN_SHARE * f)) / total, label, found()),
-      });
-      check();
-
-      const kept = buildSegments(hits.map((hit) => hit.t), video.duration, { sampleInterval: SAMPLE_INTERVAL, padBefore, padAfter });
-      let strip = NO_STRIP, crop = null;
-      if (shape && kept.length) {
-        if (stripChoice === "cut") strip = FIXED_STRIP;
-        else if (stripChoice === "auto") strip = await findStrip(video);
-        crop = cropTo(shape, video, strip);
-      }
-      const gain = await soundGain(video, kept, { isCancelled });
-      check();
-      const rooms = roomFor(kept, video.duration);
-      for (const [k, { start, end }] of kept.entries()) {
-        joiner ??= await Joiner.create(video, withAudio, { shape, draft: true });
-        const { from, to } = rooms[k], at = joiner.length;
-        const track = crop && trackAnimal(hits.filter((hit) => hit.t >= start && hit.t <= end));
-        const path = crop && cameraPath(track, from, to, crop.share, strip.left);
-        await joiner.addSegment(video, from, to, {
-          crop,
-          path,
-          gain,
+      try {
+        const hits = await scanVideo(video, detector, settings, {
           isCancelled,
-          onProgress: (f) => setProgress(
-            "cutting",
-            (100 * (done + video.duration * (SCAN_SHARE + ((1 - SCAN_SHARE) * (k + f)) / kept.length))) / total,
-            label, found(),
-          ),
+          onProgress: (f) => setProgress("looking", (100 * (done + video.duration * SCAN_SHARE * f)) / total, label, found()),
         });
         check();
-        clips.push({ file: video.name, video, from, to, start, end, at, crop, path, gain });
+
+        const kept = buildSegments(hits.map((hit) => hit.t), video.duration, { sampleInterval: SAMPLE_INTERVAL, padBefore, padAfter });
+        let strip = NO_STRIP, crop = null;
+        if (shape && kept.length) {
+          if (stripChoice === "cut") strip = FIXED_STRIP;
+          else if (stripChoice === "auto") strip = await findStrip(video);
+          crop = cropTo(shape, video, strip);
+        }
+        const gain = await soundGain(video, kept, { isCancelled });
+        check();
+        const rooms = roomFor(kept, video.duration);
+        for (const [k, { start, end }] of kept.entries()) {
+          joiner ??= await Joiner.create(video, withAudio, { shape, draft: true });
+          const { from, to } = rooms[k], at = joiner.length;
+          const track = crop && trackAnimal(hits.filter((hit) => hit.t >= start && hit.t <= end));
+          const path = crop && cameraPath(track, from, to, crop.share, strip.left);
+          await joiner.addSegment(video, from, to, {
+            crop,
+            path,
+            gain,
+            isCancelled,
+            onProgress: (f) => setProgress(
+              "cutting",
+              (100 * (done + video.duration * (SCAN_SHARE + ((1 - SCAN_SHARE) * (k + f)) / kept.length))) / total,
+              label, found(),
+            ),
+          });
+          check();
+          clips.push({ file: video.name, video, from, to, start, end, at, crop, path, gain });
+        }
+      } catch (err) {
+        // One damaged file does not cost the others.
+        check();
+        console.error(err);
+        warnings.push(msg("skipped", { name: video.name, reason: err.explanation ?? msg("damaged") }));
+        failed++;
+        detectorReady = null; // in case it was the graphics card
       }
       done += video.duration;
     }
 
     const notes = [note, ...warnings].filter(Boolean);
-    if (!joiner) return showEmpty(notes, total);
+    if (failed === videos.length) throw new NothingReadable(warnings);
+    if (!clips.length) return showEmpty(notes, total);
 
+    if (!joiner.isCommon) notes.push(msg("unusualFormat"));
     setProgress("finishing", 100, msg("joining"));
     const draft = await joiner.finish();
     joiner = null;
@@ -231,10 +274,14 @@ $("cancel").onclick = () => {
   if (run) run.cancelled = true;
   run = null;
   if (result) show("result", "done");
-  else show("start", "idle");
+  else {
+    renderChosen(); // for the pictures that were not made yet
+    show("start", "idle");
+  }
 };
 
-window.addEventListener("beforeunload", (e) => { if (run) e.preventDefault(); });
+const unsaved = () => Boolean(result?.touched && !result.file);
+window.addEventListener("beforeunload", (e) => { if (run || unsaved()) e.preventDefault(); });
 
 // ---- result ---------------------------------------------------------------
 
@@ -264,13 +311,17 @@ function showFailure(message) {
 // The videos stay open: the file is made from them once it is asked for.
 function showResult({ draft, clips, videos, withAudio, total, notes, shapeName }) {
   const shape = SHAPES[shapeName];
-  result = { clips, videos, withAudio, total, notes, shape, shapeName, file: null, url: null };
+  result = { clips, videos, withAudio, total, notes, shape, shapeName, file: null, url: null, touched: false };
   say($("download"), msg(shape ? "downloadShort" : "downloadVideo"));
   $("result-done").hidden = false;
   $("result-empty").hidden = true;
   show("result", "done");
   edited();
-  openEditor({ draft, clips, size: outputSize(clips[0].video, shape), changed: edited });
+  const changed = (byHand = true) => {
+    result.touched ||= byHand;
+    edited();
+  };
+  openEditor({ draft, clips, videos, size: outputSize(clips[0].video, shape), changed });
 }
 
 // Brings the page in line with what was just changed; a file made before that
@@ -302,6 +353,7 @@ $("download").onclick = async () => {
   link.href = result.url;
   link.download = fileName();
   link.click();
+  $("download").focus({ preventScroll: true });
 };
 
 // Returns whether there is a file now.
@@ -335,7 +387,7 @@ async function makeFile() {
   } catch (err) {
     if (isCancelled()) return false;
     console.error(err);
-    showNotes([msg("wentWrong"), explain(err)]);
+    showNotes([msg("problem", { reason: explain(err) })]);
     show("result", "done");
     return false;
   } finally {
@@ -344,17 +396,19 @@ async function makeFile() {
   }
 }
 
-function startOver() {
+// Back to the start page, with the same videos or without any.
+function leave(keepVideos) {
+  if (unsaved() && !confirm(translate(msg("loseEdits")))) return;
   if (result) {
     forgetFile();
     closeEditor();
     for (const video of result.videos) video.input.dispose();
     result = null;
   }
-  chosen = [];
+  if (!keepVideos) chosen = [];
   renderChosen();
   startError("");
   show("start", "idle");
 }
-$("again").onclick = startOver;
-$("again-empty").onclick = startOver;
+$("again").onclick = () => leave(false);
+$("back").onclick = $("back-empty").onclick = () => leave(true);

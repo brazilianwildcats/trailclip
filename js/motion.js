@@ -3,6 +3,10 @@
 export const SCAN_WIDTH = 320;
 const PIXEL_DELTA = 25; // luminance change (0-255) for a pixel to count as changed
 const BACKGROUND_RATE = 0.03;
+// Where something moves is told by half a second ago instead: the background
+// keeps an animal that has left, and that would count as movement for seconds.
+const STEP = 0.5;
+const STEP_DELTA = 20; // luminance change in that time; at 15, plants in the wind count too
 // Above this share of changed pixels it is a light switch (IR cut, sun, camera
 // bump), not an animal. Only used to reject frames in motion-only mode.
 export const GLOBAL_CHANGE = 0.5;
@@ -10,6 +14,7 @@ export const GLOBAL_CHANGE = 0.5;
 // Feed sampled frames in order; `changed` returns the share of pixels that moved.
 export class MotionGate {
   #background = null;
+  #earlier = []; // [{ time, gray }] of the last half second
   #lastMoved = null; // per pixel: time it last changed
   #width = 0;
   #height = 0;
@@ -22,18 +27,28 @@ export class MotionGate {
       this.#lastMoved = new Float64Array(gray.length).fill(-Infinity);
       this.#width = width;
       this.#height = height;
+      this.#earlier = [{ time, gray: gray.slice() }];
       return 0;
     }
+    this.#remember(gray, time);
     const background = this.#background;
-    const changedNow = [];
+    let changed = 0;
     for (let i = 0; i < gray.length; i++) {
-      if (Math.abs(gray[i] - background[i]) > PIXEL_DELTA) changedNow.push(i);
+      if (Math.abs(gray[i] - background[i]) > PIXEL_DELTA) changed++;
       background[i] += BACKGROUND_RATE * (gray[i] - background[i]);
     }
-    const share = changedNow.length / gray.length;
-    // A light switch changes everything; that is not something moving.
-    if (share <= GLOBAL_CHANGE) for (const i of changedNow) this.#lastMoved[i] = time;
-    return share;
+    return changed / gray.length;
+  }
+
+  #remember(gray, time) {
+    const earlier = this.#earlier;
+    while (earlier.length > 1 && earlier[1].time <= time - STEP) earlier.shift();
+    const before = earlier[0].gray;
+    earlier.push({ time, gray });
+    const light = medianChange(gray, before); // brighter or darker all over is not something moving
+    const moved = [];
+    for (let i = 0; i < gray.length; i++) if (Math.abs(gray[i] - before[i] - light) > STEP_DELTA) moved.push(i);
+    if (moved.length <= GLOBAL_CHANGE * gray.length) for (const i of moved) this.#lastMoved[i] = time;
   }
 
   // Share of the pixels inside box (x, y, w, h as fractions of the frame,
@@ -48,6 +63,12 @@ export class MotionGate {
     }
     return total ? moved / total : 0;
   }
+}
+
+function medianChange(now, before) {
+  const some = new Float32Array(Math.ceil(now.length / 7)); // every seventh pixel tells enough
+  for (let i = 0; i < some.length; i++) some[i] = now[7 * i] - before[7 * i];
+  return some.sort()[some.length >> 1];
 }
 
 function luminance(rgba, count) {

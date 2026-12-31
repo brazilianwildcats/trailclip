@@ -68,3 +68,21 @@ test("a light switch does not count as motion anywhere", () => {
   gate.changed(frame(200), W, H, 1);
   assert.equal(gate.movedIn({ x: 0.5, y: 0.5, w: 1, h: 1 }, 0), 0);
 });
+
+test("where an animal was at the start does not count as movement once it has left", () => {
+  const gate = new MotionGate();
+  const place = { x: 15 / W, y: 15 / H, w: 10 / W, h: 10 / H };
+  gate.changed(frame(90, { x: 10, y: 10, size: 10 }), W, H, 0);
+  let t = 0;
+  while (t < 5) gate.changed(frame(90), W, H, (t += 0.25));
+  assert.ok(gate.movedIn(place, 0) > 0.5, "it left");
+  assert.equal(gate.movedIn(place, 2), 0, "and nothing moved there since");
+});
+
+test("something moving is seen while the light changes", () => {
+  const gate = new MotionGate();
+  gate.changed(frame(40), W, H, 0);
+  gate.changed(frame(140, { x: 10, y: 10, size: 10 }), W, H, 0.5);
+  assert.ok(gate.movedIn({ x: 15 / W, y: 15 / H, w: 10 / W, h: 10 / H }, 0) > 0.5);
+  assert.equal(gate.movedIn({ x: 0.8, y: 0.8, w: 0.1, h: 0.1 }, 0), 0);
+});

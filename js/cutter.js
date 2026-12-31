@@ -13,6 +13,7 @@ import { Booster, LoudnessMeter, gainFor, levelOf } from "./loudness.js";
 
 const AUDIO_RATE = 48000;
 const AUDIO_CHANNELS = 2;
+const SLACK = 96; // frames, 2 ms; sources are no more exact than that about when a sample begins
 // The shapes a video can be cropped to. YouTube takes anything square or
 // taller as a Short; 4:5 and 3:4 are what the Instagram feed shows whole.
 export const SHAPES = {
@@ -24,6 +25,8 @@ export const SHAPES = {
 // 12 Mbit/s at 9:16. Far above the usual, because these sites re-encode
 // whatever they are given.
 const BITS_PER_PIXEL = 5.8;
+const DRAFT_BITS_PER_PIXEL = 3;
+const MOST_BITS = 50e6; // a second, reached by 4K
 const DRAFT_PIXELS = 1280 * 720; // a draft is only watched on the page
 
 // The part of a video's picture that is shown in one of the SHAPES, above the
@@ -37,7 +40,8 @@ export function cropTo(shape, { width, height }, strip) {
 }
 
 // Open a file and read what the rest of the pipeline needs. Throws a
-// plain-language error when the browser cannot read or decode it.
+// plain-language error when the browser cannot read or decode it. onlyStart: the
+// first second is enough, which saves reading all of a long AVI.
 // The size of the finished picture: a shape's, or that of the video.
 export function outputSize(video, shape) {
   if (shape) return { width: shape.width, height: shape.height };
@@ -51,8 +55,8 @@ export function draftSize({ width, height }) {
 
 // Every video offers frames(times, size), videoSamples(from, to) and, when it
 // has sound, audioSamples(from, to); times are in the file's own timeline.
-export async function openVideo(file) {
-  if (await isAvi(file)) return openAvi(file);
+export async function openVideo(file, { onlyStart = false } = {}) {
+  if (await isAvi(file)) return openAvi(file, onlyStart ? 60 : Infinity);
   const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(file) });
   try {
     if (!(await input.canRead())) throw new Explained("cannotRead");
@@ -80,30 +84,30 @@ export async function openVideo(file) {
   }
 }
 
-// The encoder needs one rate and channel count throughout, but sources differ
-// (trail cams record 8-32 kHz, often mono). Linear resampling is enough here;
-// mono goes to both sides, channels past two are dropped.
-export function toOutputFormat(sample) {
+const firstFrame = (sample) => Math.round(sample.timestamp * AUDIO_RATE);
+
+// The sound of a sample, left and right by turns. The encoder needs one rate and
+// channel count throughout, but sources differ (trail cams record 8-32 kHz, often
+// mono). Linear resampling is enough here; mono goes to both sides, channels past
+// two are dropped. first: the frame of the output's rate it begins at, counted from
+// the beginning of the video.
+function soundOf(sample, first = firstFrame(sample)) {
   const rate = sample.sampleRate, channels = sample.numberOfChannels, count = sample.numberOfFrames;
-  if (rate === AUDIO_RATE && channels === AUDIO_CHANNELS) return sample;
   const source = new Float32Array(count * channels);
   sample.copyTo(source, { planeIndex: 0, format: "f32" });
-  const frames = Math.round((count * AUDIO_RATE) / rate);
+  if (rate === AUDIO_RATE && channels === AUDIO_CHANNELS) return source;
+  // The end is rounded where it lies in the video: rounding the length of every
+  // sample by itself would add up to gaps.
+  const frames = Math.round((sample.timestamp + count / rate) * AUDIO_RATE) - first;
   const data = new Float32Array(frames * AUDIO_CHANNELS);
   for (let i = 0; i < frames; i++) {
-    const position = Math.min(count - 1, (i * rate) / AUDIO_RATE);
+    const position = Math.max(0, Math.min(count - 1, ((first + i) / AUDIO_RATE - sample.timestamp) * rate));
     const a = Math.floor(position), b = Math.min(count - 1, a + 1), f = position - a;
     for (let c = 0; c < AUDIO_CHANNELS; c++) {
       const from = Math.min(c, channels - 1);
       data[i * AUDIO_CHANNELS + c] = source[a * channels + from] * (1 - f) + source[b * channels + from] * f;
     }
   }
-  return new AudioSample({ data, format: "f32", numberOfChannels: AUDIO_CHANNELS, sampleRate: AUDIO_RATE, timestamp: sample.timestamp });
-}
-
-function interleaved(sample) {
-  const data = new Float32Array(sample.numberOfFrames * sample.numberOfChannels);
-  sample.copyTo(data, { planeIndex: 0, format: "f32" });
   return data;
 }
 
@@ -115,14 +119,19 @@ export async function soundGain(video, segments, { isCancelled = () => false } =
     const meter = new LoudnessMeter();
     for await (const sample of video.audioSamples(video.firstTimestamp + start, video.firstTimestamp + end)) {
       if (isCancelled()) { sample.close(); return 0; }
-      const fitted = toOutputFormat(sample);
-      meter.add(interleaved(fitted));
-      if (fitted !== sample) fitted.close();
+      meter.add(soundOf(sample));
       sample.close();
     }
     clips.push({ level: levelOf(meter.moments), length: end - start });
   }
   return gainFor(clips);
+}
+
+// Throws when this browser cannot make videos of that size.
+export async function videoCodecFor(size) {
+  const codec = await getFirstEncodableVideoCodec(new Mp4OutputFormat().getSupportedVideoCodecs(), size);
+  if (!codec) throw new Explained("cannotEncode");
+  return codec;
 }
 
 // Collects segments into one output file: in one of the SHAPES, or in that of the
@@ -135,6 +144,7 @@ export class Joiner {
   #caption = null; // a picture laid over every frame
   #length = 0; // seconds written so far
   #audioEnd = 0; // end of the audio written so far; never left behind #length
+  #codecs; // of picture and sound, null for no sound
 
   // caption: a canvas of the output's size, or null. draft: smaller and quicker
   // to make, for watching on the page.
@@ -142,8 +152,7 @@ export class Joiner {
     const { width, height } = draft ? draftSize(outputSize(video, shape)) : outputSize(video, shape);
     const format = new Mp4OutputFormat({ fastStart: "in-memory" });
 
-    const videoCodec = await getFirstEncodableVideoCodec(format.getSupportedVideoCodecs(), { width, height });
-    if (!videoCodec) throw new Explained("cannotEncode");
+    const videoCodec = await videoCodecFor({ width, height });
     const audioCodec = withAudio
       ? await getFirstEncodableAudioCodec(format.getSupportedAudioCodecs(), { numberOfChannels: AUDIO_CHANNELS, sampleRate: AUDIO_RATE })
       : null;
@@ -151,13 +160,14 @@ export class Joiner {
     const joiner = new Joiner();
     joiner.#output = new Output({ format, target: new BufferTarget() });
     joiner.#caption = caption;
+    joiner.#codecs = [videoCodec, audioCodec];
     if (shape || caption) {
       joiner.#context = new OffscreenCanvas(width, height).getContext("2d", { alpha: false });
       joiner.#context.imageSmoothingQuality = "high";
     }
     joiner.#videoSource = new VideoSampleSource({
       codec: videoCodec,
-      bitrate: shape ? Math.round(width * height * BITS_PER_PIXEL) : QUALITY_HIGH,
+      bitrate: Math.min(MOST_BITS, Math.round(width * height * (draft ? DRAFT_BITS_PER_PIXEL : BITS_PER_PIXEL))),
       keyFrameInterval: draft ? 0.5 : 2, // seconds; dragging the bar jumps about in the draft
       transform: { width, height },
       sizeChangeBehavior: "contain",
@@ -176,6 +186,12 @@ export class Joiner {
 
   get length() {
     return this.#length;
+  }
+
+  // Whether the file is of the kind that every site and phone takes.
+  get isCommon() {
+    const [picture, sound] = this.#codecs;
+    return ["avc", "hevc"].includes(picture) && [null, "aac"].includes(sound);
   }
 
   // A frame as it looks in the output. With a crop: that part of it, centred
@@ -218,7 +234,7 @@ export class Joiner {
           sample.setDuration(duration);
         }
         // A key frame at each cut makes jumping to a clip instant.
-        await this.#videoSource.add(picture, { keyFrame: first });
+        await this.#videoSource.add(picture, first ? { keyFrame: true } : {});
         if (picture !== sample) picture.close();
         sample.close();
         first = false;
@@ -232,47 +248,44 @@ export class Joiner {
       if (!this.#audioSource) return;
       const booster = gain > 0 ? new Booster(gain) : null;
       if (video.audioSamples) {
+        let next = NaN; // the frame after the last sample; the following one begins there
         for await (const sample of video.audioSamples(from, to)) {
-          const at = sample.timestamp - from;
-          const wholeInside = at >= 0 && at + sample.duration <= length;
           if (isCancelled()) { sample.close(); break; }
-          if (wholeInside && offset + at >= this.#audioEnd - 0.001) {
-            await this.#silenceUntil(offset + at);
-            let fitted = toOutputFormat(sample);
-            if (booster) {
-              const louder = new AudioSample({
-                data: booster.run(interleaved(fitted)), format: "f32",
-                numberOfChannels: AUDIO_CHANNELS, sampleRate: AUDIO_RATE, timestamp: fitted.timestamp,
-              });
-              if (fitted !== sample) fitted.close();
-              fitted = louder;
-            }
-            fitted.setTimestamp(this.#audioEnd);
-            this.#audioEnd += fitted.duration;
-            await this.#audioSource.add(fitted);
-            if (fitted !== sample) fitted.close();
-          }
+          const first = Math.abs(firstFrame(sample) - next) <= SLACK ? next : firstFrame(sample);
+          const sound = soundOf(sample, first);
           sample.close();
+          next = first + sound.length / AUDIO_CHANNELS;
+          const at = first - Math.round(from * AUDIO_RATE);
+          // What lies before or after the clip, or was written already, is left out.
+          const late = Math.round((offset - this.#audioEnd) * AUDIO_RATE) + at;
+          if (late > SLACK) await this.#silenceUntil(offset + at / AUDIO_RATE);
+          const skip = Math.max(0, -at, late < -SLACK ? -late : 0);
+          const stop = Math.min(sound.length / AUDIO_CHANNELS, Math.round(length * AUDIO_RATE) - at);
+          if (stop <= skip) continue;
+          const part = sound.subarray(skip * AUDIO_CHANNELS, stop * AUDIO_CHANNELS);
+          await this.#addSound(booster ? booster.run(part) : part);
         }
       }
       await this.#silenceUntil(offset + length);
     };
 
-    await Promise.all([writeVideo(), writeAudio()]);
+    // When one of them fails the other still ends, and what follows begins where
+    // it would have begun anyway.
+    const failed = (await Promise.allSettled([writeVideo(), writeAudio()])).find((r) => r.status === "rejected");
     this.#length = offset + length;
+    if (failed) throw failed.reason;
   }
 
   async #silenceUntil(time) {
     const frames = Math.round((time - this.#audioEnd) * AUDIO_RATE);
-    if (frames < 1) return;
+    if (frames > 0) await this.#addSound(new Float32Array(frames * AUDIO_CHANNELS));
+  }
+
+  async #addSound(data) {
     const sample = new AudioSample({
-      data: new Float32Array(frames * AUDIO_CHANNELS),
-      format: "f32",
-      numberOfChannels: AUDIO_CHANNELS,
-      sampleRate: AUDIO_RATE,
-      timestamp: this.#audioEnd,
+      data, format: "f32", numberOfChannels: AUDIO_CHANNELS, sampleRate: AUDIO_RATE, timestamp: this.#audioEnd,
     });
-    this.#audioEnd += frames / AUDIO_RATE;
+    this.#audioEnd += data.length / AUDIO_CHANNELS / AUDIO_RATE;
     await this.#audioSource.add(sample);
     sample.close();
   }
